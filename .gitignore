@@ -17,3 +17,6 @@ package/inno/Output/*.exe
 .vscode/
 .zed/
 Session.vim
+
+# 本地打包产物
+dist/
