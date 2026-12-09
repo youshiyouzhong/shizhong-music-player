@@ -109,6 +109,7 @@ pub struct Models {
     pub queue_width: Entity<Pixels>,
     pub show_queue: Entity<bool>,
     pub show_lyrics: Entity<bool>,
+    pub show_now_playing: Entity<bool>,
     pub split_widths: std::collections::HashMap<String, Entity<Pixels>>,
     pub table_settings: Entity<std::collections::HashMap<String, TableSettings>>,
     pub liked_tracks_sort_method: Entity<LikedTrackSortMethod>,
@@ -493,6 +494,8 @@ pub fn build_models(
     });
     let show_queue: Entity<bool> = cx.new(|_| storage_data.show_queue);
     let show_lyrics: Entity<bool> = cx.new(|_| storage_data.show_lyrics);
+    let show_now_playing: Entity<bool> =
+        cx.new(|_| std::env::var_os("HUMMINGBIRD_START_IN_NOW_PLAYING").is_some());
     let split_widths: std::collections::HashMap<String, Entity<Pixels>> = {
         use crate::settings::storage::SPLIT_FRACTION_KEYS;
         SPLIT_FRACTION_KEYS
@@ -557,6 +560,7 @@ pub fn build_models(
         queue_width,
         show_queue,
         show_lyrics,
+        show_now_playing,
         split_widths,
         table_settings,
         liked_tracks_sort_method,

@@ -1,0 +1,29 @@
+#pragma code_page(65001)
+
+1 ICON "app-icon.ico"
+
+1 VERSIONINFO
+FILEVERSION 0,4,1,0
+PRODUCTVERSION 0,4,1,0
+FILEOS 0x40004L
+FILETYPE 0x1L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "080404b0"
+        BEGIN
+            VALUE "CompanyName", "始终音乐"
+            VALUE "FileDescription", "始终音乐"
+            VALUE "FileVersion", "0.4.1"
+            VALUE "InternalName", "shizhong-music-player"
+            VALUE "LegalCopyright", "Apache-2.0"
+            VALUE "OriginalFilename", "shizhong-music-player.exe"
+            VALUE "ProductName", "始终音乐"
+            VALUE "ProductVersion", "0.4.1"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x0804, 1200
+    END
+END

@@ -1,7 +1,75 @@
-use std::{env, path::PathBuf};
+use std::{env, path::PathBuf, process::Command};
 
 use anyhow::{Context as _, Result};
 use vergen::{Build, Emitter};
+
+/// 把 `res/app.rc` 里的图标编进 exe：GPUI 的 Windows 后端在注册窗口类时
+/// `LoadImageW(module, 1, IMAGE_ICON, ..)`，取的就是资源 ID 1。
+fn embed_windows_icon() -> Result<()> {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return Ok(());
+    }
+
+    println!("cargo:rerun-if-changed=res/app.rc");
+    println!("cargo:rerun-if-changed=res/app-icon.ico");
+
+    let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR")?);
+    let out_dir = PathBuf::from(env::var("OUT_DIR")?);
+    let res_path = out_dir.join("app.res");
+
+    let Some(rc) = find_resource_compiler() else {
+        println!("cargo:warning=找不到 rc.exe，跳过 exe 图标嵌入");
+        return Ok(());
+    };
+
+    let output = Command::new(&rc)
+        .current_dir(manifest.join("res"))
+        .arg("/nologo")
+        .arg("/fo")
+        .arg(&res_path)
+        .arg("app.rc")
+        .output()
+        .with_context(|| format!("failed to run {}", rc.display()))?;
+
+    if !output.status.success() {
+        anyhow::bail!(
+            "rc.exe failed: {}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    println!("cargo:rustc-link-arg={}", res_path.display());
+    Ok(())
+}
+
+fn find_resource_compiler() -> Option<PathBuf> {
+    let sdk_bin = PathBuf::from(env::var_os("ProgramFiles(x86)")?)
+        .join("Windows Kits")
+        .join("10")
+        .join("bin");
+
+    let mut versions: Vec<PathBuf> = std::fs::read_dir(sdk_bin)
+        .ok()?
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.path())
+        .filter(|path| path.is_dir())
+        .collect();
+    // 目录名是版本号，倒序取最新的那个
+    versions.sort();
+    versions.reverse();
+
+    for version in versions {
+        for arch in ["x64", "x86"] {
+            let candidate = version.join(arch).join("rc.exe");
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+
+    None
+}
 
 fn read_or_create_file(path: &str) -> Result<String> {
     std::fs::File::options()
@@ -69,6 +137,8 @@ fn main() -> Result<()> {
         .into();
 
     cntp_i18n_gen::generate_default(&path);
+
+    embed_windows_icon()?;
 
     // prefer env over file, default to `dev`. fails if non-utf8 or io fails
     let channel = option_env("HUMMINGBIRD_RELEASE_CHANNEL").unwrap_or_else(|| {

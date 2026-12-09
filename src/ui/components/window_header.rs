@@ -164,10 +164,13 @@ impl RenderOnce for WindowButton {
             .bg(bg)
             .hover(|this| this.bg(hover))
             .active(|this| this.bg(active))
-            .window_control_area(match self {
-                WindowButton::Close(_) => WindowControlArea::Close,
-                WindowButton::Minimize => WindowControlArea::Min,
-                WindowButton::Maximize => WindowControlArea::Max,
+            // Windows 上「最大化」这颗不给系统当窗口控制区用，交给下面的自绘点击：
+            // 系统最大化只铺到工作区，任务栏那条永远空着，看起来就是没撑满屏幕
+            .map(|div| match (self, cfg!(target_os = "windows")) {
+                (WindowButton::Maximize, true) => div,
+                (WindowButton::Close(_), _) => div.window_control_area(WindowControlArea::Close),
+                (WindowButton::Minimize, _) => div.window_control_area(WindowControlArea::Min),
+                (WindowButton::Maximize, false) => div.window_control_area(WindowControlArea::Max),
             })
             .text_size(px(12.0))
             .occlude()
@@ -176,7 +179,7 @@ impl RenderOnce for WindowButton {
                     WindowButton::Close(_) => CROSS,
                     WindowButton::Minimize => MINUS,
                     WindowButton::Maximize => {
-                        if window.is_maximized() {
+                        if window.is_maximized() || window.is_fullscreen() {
                             MINIMIZE
                         } else {
                             MAXIMIZE
@@ -195,8 +198,18 @@ impl RenderOnce for WindowButton {
                     }
                 }
                 WindowButton::Maximize => {
-                    if !cfg!(target_os = "windows") {
-                        window.zoom_window()
+                    // Windows 上「最大化」就是铺满整块屏幕（含任务栏那条），
+                    // 其它平台还是系统的 zoom，全屏在 mac 上是另一套东西
+                    if cfg!(target_os = "windows") {
+                        if window.is_fullscreen() {
+                            window.toggle_fullscreen();
+                        } else if window.is_maximized() {
+                            window.zoom_window();
+                        } else {
+                            window.toggle_fullscreen();
+                        }
+                    } else {
+                        window.zoom_window();
                     }
                 }
             })

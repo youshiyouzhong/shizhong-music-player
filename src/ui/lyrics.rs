@@ -1,4 +1,4 @@
-mod lrc;
+pub(crate) mod lrc;
 
 use lrc::{LrcLine, parse_lrc};
 
@@ -38,12 +38,12 @@ const LYRICS_BASE_LINE_HEIGHT: f32 = 1.5;
 const LYRICS_ACTIVE_LINE_HEIGHT: f32 = 1.65;
 
 #[derive(Clone)]
-struct LyricsData {
-    content: Option<String>,
-    parsed: Option<Arc<Vec<LrcLine>>>,
+pub(crate) struct LyricsData {
+    pub(crate) content: Option<String>,
+    pub(crate) parsed: Option<Arc<Vec<LrcLine>>>,
 }
 
-async fn load_lyrics_data(
+pub(crate) async fn load_lyrics_data(
     pool: sqlx::SqlitePool,
     path: Option<PathBuf>,
 ) -> anyhow::Result<LyricsData> {

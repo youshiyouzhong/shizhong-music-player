@@ -1,5 +1,3 @@
-use std::path::PathBuf;
-
 use cntp_i18n::tr;
 use gpui::{
     App, AppContext, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled,
@@ -24,7 +22,10 @@ use crate::{
         section_header::section_header,
     },
     ui::global_actions::OpenThemeFolder,
-    ui::theme::{Theme, ThemeOption, ThemeOptionsGlobal, resolve_theme_relative_path},
+    ui::theme::{
+        DARK_THEME_ID, FOLLOW_SYSTEM_THEME_ID, LIGHT_THEME_PATH, Theme, ThemeOption,
+        ThemeOptionsGlobal,
+    },
 };
 
 #[derive(Clone)]
@@ -88,19 +89,12 @@ fn get_available_languages() -> Vec<LanguageOption> {
 
 pub struct InterfaceSettings {
     settings: Entity<crate::settings::Settings>,
-    data_dir: PathBuf,
     theme_options: Entity<Vec<ThemeOption>>,
 }
 
 impl InterfaceSettings {
     pub fn new(cx: &mut App) -> Entity<Self> {
-        let settings_global = cx.global::<SettingsGlobal>();
-        let settings = settings_global.model.clone();
-        let data_dir = settings_global
-            .path
-            .parent()
-            .map(|p| p.to_path_buf())
-            .unwrap_or_else(|| PathBuf::from("."));
+        let settings = cx.global::<SettingsGlobal>().model.clone();
         let theme_options = cx.global::<ThemeOptionsGlobal>().model.clone();
 
         cx.new(|cx| {
@@ -109,7 +103,6 @@ impl InterfaceSettings {
 
             Self {
                 settings,
-                data_dir,
                 theme_options,
             }
         })
@@ -157,24 +150,35 @@ impl Render for InterfaceSettings {
 
         let theme_dropdown = {
             let settings_c = settings.clone();
-            let resolved = resolve_theme_relative_path(&self.data_dir, interface.theme.as_deref());
-            let mut dd = dropdown::<Option<String>>("theme-dropdown")
+            let options = self.theme_options.read(cx).clone();
+            // 存的是用户选的那一项（空串=默认，@system=跟随系统），不是解析后的文件路径，
+            // 否则选了「跟随系统」会显示成「浅色」。文件被删掉的旧值则回落到默认。
+            let stored = interface.theme.clone().unwrap_or_default();
+            let selected = if options.iter().any(|option| option.id.as_deref() == Some(&stored)) {
+                stored
+            } else {
+                String::new()
+            };
+            let mut dd = dropdown::<String>("theme-dropdown")
                 .w(px(250.0))
-                .selected(resolved)
+                .selected(selected)
                 .on_change(move |id, _, cx| {
                     settings_c.update(cx, |s, cx| {
-                        s.interface.theme = id.clone();
+                        s.interface.theme = if id.is_empty() { None } else { Some(id.clone()) };
                         save_settings(cx, s);
                         cx.notify();
                     });
                 });
-            for theme in self.theme_options.read(cx).iter() {
-                let label: SharedString = if theme.id.is_none() {
-                    tr!("THEME_DEFAULT", "Default").into()
-                } else {
-                    theme.label.clone().into()
+            for theme in &options {
+                let label: SharedString = match theme.id.as_deref() {
+                    None | Some(FOLLOW_SYSTEM_THEME_ID) => {
+                        tr!("THEME_FOLLOW_SYSTEM", "Follow system").into()
+                    }
+                    Some(DARK_THEME_ID) => tr!("THEME_DARK", "Dark").into(),
+                    Some(LIGHT_THEME_PATH) => tr!("THEME_LIGHT", "Light").into(),
+                    Some(_) => theme.label.clone().into(),
                 };
-                dd = dd.option(theme.id.clone(), label);
+                dd = dd.option(theme.id.clone().unwrap_or_default(), label);
             }
             dd
         };

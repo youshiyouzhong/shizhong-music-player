@@ -1,0 +1,166 @@
+{
+  "window_background": "opaque",
+
+  "frame_background": "#f7f8fa",
+  "background_primary": "#ffffff",
+  "background_secondary": "#f5f6f7",
+  "background_tertiary": "#ebecef",
+
+  "border_color": "#1f23291f",
+  "inner_border_color": "#1f232938",
+
+  "album_art_background": "#f2f3f5",
+
+  "text": "#1f2329",
+  "text_secondary": "#5c6370",
+  "text_disabled": "#a9aeb8",
+  "text_link": "#00a15c",
+
+  "nav_button_hover": "#f0f1f3",
+  "nav_button_hover_border": "#00000000",
+  "nav_button_active": "#ffffff",
+  "nav_button_active_border": "#00000000",
+  "nav_button_pressed": "#e8eaed",
+  "nav_button_pressed_border": "#00000000",
+
+  "playback_button": "#00000000",
+  "playback_button_hover": "#ecedf0",
+  "playback_button_active": "#e0e3e7",
+  "playback_button_border": "#00000000",
+  "playback_button_toggled": "#00b96b",
+  "playback_button_repeat_one": "#e8871e",
+  "stop_after_current_indicator": "#e8871e",
+
+  "window_button": "#00000000",
+  "window_button_hover": "#eaecf0",
+  "window_button_active": "#dde0e4",
+
+  "close_button": "#00000000",
+  "close_button_hover": "#f6d4d2",
+  "close_button_active": "#eeb9b5",
+
+  "list_item": "#00000000",
+  "list_item_alternate": "#fafbfc",
+  "list_item_hover": "#f0f2f5",
+  "list_item_active": "#e8eaed",
+  "list_item_current": "#e9f7f0",
+  "list_item_selected": "#d6f2e3",
+  "list_item_selected_alternate": "#dcf5ea",
+
+  "button_primary": "#00b96b",
+  "button_primary_border": "#00000000",
+  "button_primary_hover": "#00a15c",
+  "button_primary_border_hover": "#00000000",
+  "button_primary_active": "#008a4f",
+  "button_primary_border_active": "#00000000",
+  "button_primary_text": "#ffffff",
+
+  "button_secondary": "#f1f2f4",
+  "button_secondary_border": "#1f23291a",
+  "button_secondary_hover": "#e7e9ec",
+  "button_secondary_border_hover": "#1f232926",
+  "button_secondary_active": "#dde0e4",
+  "button_secondary_border_active": "#1f232933",
+  "button_secondary_text": "#1f2329",
+
+  "button_warning": "#e8871e",
+  "button_warning_border": "#00000000",
+  "button_warning_hover": "#f0962e",
+  "button_warning_border_hover": "#00000000",
+  "button_warning_active": "#cc7515",
+  "button_warning_border_active": "#00000000",
+  "button_warning_text": "#ffffff",
+
+  "button_danger": "#d93f3f",
+  "button_danger_border": "#00000000",
+  "button_danger_hover": "#e55656",
+  "button_danger_border_hover": "#00000000",
+  "button_danger_active": "#bf3232",
+  "button_danger_border_active": "#00000000",
+  "button_danger_text": "#ffffff",
+
+  "slider_foreground": "#00b96b",
+  "slider_background": "#dde1e6",
+
+  "eq_grid_line": "#e5e7eb",
+  "eq_grid_line_zero": "#d5d8dd",
+  "eq_curve": "#00b96b",
+  "eq_curve_fill": "#00b96b33",
+  "eq_band_curve": "#9aa0a6",
+  "eq_dot": "#8a9099",
+  "eq_dot_selected": "#00b96b",
+  "eq_dot_disabled": "#c4c8ce",
+  "eq_spectrum_pre": "#1f232914",
+  "eq_spectrum_post": "#00b96b2e",
+  "eq_spectrum_edge": "#00b96b33",
+
+  "elevated_background": "#ffffff",
+  "elevated_border_color": "#e5e7eb",
+
+  "menu_item": "#00000000",
+  "menu_item_hover": "#f1f2f4",
+  "menu_item_border_hover": "#00000000",
+  "menu_item_active": "#e5e8ec",
+  "menu_item_border_active": "#00000000",
+
+  "modal_overlay_bg": "#1f232966",
+
+  "text_input_selection": "#00b96b33",
+  "caret_color": "#1f2329",
+  "text_highlight_background": "#c9f0dc",
+
+  "palette_item_hover": "#f5f6f7",
+  "palette_item_border_hover": "#00000000",
+  "palette_item_active": "#ebecf0",
+  "palette_item_border_active": "#00000000",
+
+  "scrollbar_background": "#f0f1f3",
+  "scrollbar_foreground": "#c4c8ce",
+
+  "textbox_background": "#f5f6f7",
+  "textbox_border": "#1f23291f",
+
+  "checkbox_background": "#f1f2f4",
+  "checkbox_background_hover": "#e7e9ec",
+  "checkbox_background_active": "#dde0e4",
+  "checkbox_border": "#1f23291f",
+  "checkbox_border_hover": "#1f232926",
+  "checkbox_border_active": "#1f232933",
+  "checkbox_checked": "#ffffff",
+  "checkbox_checked_bg": "#00b96b",
+  "checkbox_checked_bg_hover": "#00a15c",
+  "checkbox_checked_bg_active": "#008a4f",
+  "checkbox_checked_border": "#00000000",
+  "checkbox_checked_border_hover": "#00000000",
+  "checkbox_checked_border_active": "#00000000",
+
+  "callout_background": "#fff6e0",
+  "callout_border": "#e8c46a",
+  "callout_text": "#5c4a00",
+
+  "liked_song": "#00b96b",
+
+  "status_success": "#00a15c",
+  "status_error": "#d93f3f",
+  "status_disabled": "#a9aeb8",
+
+  "toast_info_background": "#ffffff",
+  "toast_info_border": "#e5e7eb",
+  "toast_info_text": "#1f2329",
+  "toast_info_track": "#b6bbc2",
+
+  "toast_warning_background": "#fff8e6",
+  "toast_warning_border": "#f0dfa8",
+  "toast_warning_text": "#6b5300",
+  "toast_warning_track": "#d9b45e",
+
+  "toast_success_background": "#edfaf3",
+  "toast_success_border": "#bde8d2",
+  "toast_success_text": "#0b4f32",
+  "toast_success_track": "#4fb883",
+
+  "toast_error_background": "#fdf1f0",
+  "toast_error_border": "#f3cbc8",
+  "toast_error_text": "#7a2320",
+  "toast_error_track": "#d98a84"
+}

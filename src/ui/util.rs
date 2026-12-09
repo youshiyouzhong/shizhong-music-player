@@ -115,6 +115,28 @@ pub fn drop_image_from_app(cx: &mut App, image: Arc<RenderImage>) {
     });
 }
 
+/// 一批位图一起释放。预转的封面一圈 150 张，逐张 defer 会排 150 个队列项，
+/// 而且每项都要重新遍历窗口，这里合成一次。
+pub fn drop_images_from_app(cx: &mut App, images: Vec<Arc<RenderImage>>) {
+    if images.is_empty() {
+        return;
+    }
+    cx.defer(move |cx| {
+        debug!("attempting a batch of {} image drops", images.len());
+
+        for window in cx.windows() {
+            for image in &images {
+                let image = image.clone();
+                window
+                    .update(cx, move |_, window, _| {
+                        window.drop_image(image).expect("couldn't drop image");
+                    })
+                    .expect("couldn't get window");
+            }
+        }
+    });
+}
+
 pub fn reveal_path_for_file_manager(path: &Path, cx: &mut App) {
     #[cfg(windows)]
     {

@@ -375,6 +375,101 @@ impl Global for Theme {}
 pub const LEGACY_THEME_PATH: &str = "theme.json";
 pub const THEMES_DIR_NAME: &str = "themes";
 
+/// 「跟随系统」的哨兵值。它是默认值（`interface.theme` 为 None 时就是跟随系统），
+/// 留着这个常量是为了兼容以前存过它的配置。
+pub const FOLLOW_SYSTEM_THEME_ID: &str = "@system";
+/// 「深色」= 内置默认主题（不读文件）。
+pub const DARK_THEME_ID: &str = "@dark";
+/// 系统是浅色时用的内置浅色主题（相对 themes 目录）。
+pub const LIGHT_THEME_PATH: &str = "themes/Light.json";
+
+/// 系统当前是不是浅色模式。
+/// Windows 直接读注册表，读不到就按深色处理（内置默认主题就是深色）。
+#[cfg(windows)]
+pub fn system_prefers_light() -> bool {
+    winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER)
+        .open_subkey_with_flags(
+            r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+            winreg::enums::KEY_READ,
+        )
+        .ok()
+        .and_then(|key| key.get_value::<u32, _>("AppsUseLightTheme").ok())
+        .map(|value| value != 0)
+        .unwrap_or(false)
+}
+
+#[cfg(not(windows))]
+pub fn system_prefers_light() -> bool {
+    true
+}
+
+/// 订阅「个性化」注册表键的变更，键一变就往返回的 channel 里塞一个 `()`。
+///
+/// `RegNotifyChangeKeyValue` 是内核级的等待，线程睡着不动，不占 CPU，
+/// 系统切换深/浅色时会立刻唤醒，比每秒查一次注册表的延迟更低也更省。
+/// 返回 None 表示订阅没建立起来（例如打开键失败），调用方退回轮询。
+#[cfg(windows)]
+fn spawn_theme_change_watcher() -> Option<tokio::sync::mpsc::UnboundedReceiver<()>> {
+    use windows::{
+        Win32::{
+            Foundation::{NO_ERROR, WAIT_OBJECT_0},
+            System::{
+                Registry::{
+                    HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET,
+                    RegNotifyChangeKeyValue, RegOpenKeyExW,
+                },
+                Threading::{CreateEventW, INFINITE, WaitForSingleObject},
+            },
+        },
+        core::w,
+    };
+
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+
+    std::thread::Builder::new()
+        .name("hummingbird-theme-watch".into())
+        .spawn(move || unsafe {
+            let mut key = HKEY::default();
+            if RegOpenKeyExW(
+                HKEY_CURRENT_USER,
+                w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+                None,
+                KEY_NOTIFY,
+                &mut key,
+            ) != NO_ERROR
+            {
+                return;
+            }
+
+            let Ok(event) = CreateEventW(None, false, false, None) else {
+                return;
+            };
+
+            loop {
+                if RegNotifyChangeKeyValue(
+                    key,
+                    false,
+                    REG_NOTIFY_CHANGE_LAST_SET,
+                    Some(event),
+                    true,
+                ) != NO_ERROR
+                {
+                    return;
+                }
+                if WaitForSingleObject(event, INFINITE) != WAIT_OBJECT_0 {
+                    return;
+                }
+                // 收端没了（应用退出）就跟着退
+                if tx.send(()).is_err() {
+                    return;
+                }
+            }
+        })
+        .ok()?;
+
+    Some(rx)
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ThemeOption {
     pub id: Option<String>,
@@ -388,6 +483,12 @@ pub struct ThemeOptionsGlobal {
 impl Global for ThemeOptionsGlobal {}
 
 impl Theme {
+    /// 浅色主题判定。按 `background_primary` 的感知亮度算，不需要主题文件额外声明字段
+    pub fn is_light(&self) -> bool {
+        let c = self.background_primary;
+        0.299 * c.r + 0.587 * c.g + 0.114 * c.b > 0.5
+    }
+
     /// Background for a selected row in a striped list, alternating like `list_item_alternate`.
     pub fn list_item_selected_for(&self, index: usize) -> Rgba {
         if index % 2 == 1 {
@@ -421,14 +522,51 @@ pub fn create_theme(path: &Path) -> Theme {
     }
 }
 
+/// 把编进二进制里的内置主题写进用户的 themes 目录。
+/// 已存在的文件不覆盖，用户自己改过的版本优先。
+pub fn install_bundled_themes(data_dir: &Path) {
+    use crate::ui::assets::bundled::BundledAssets;
+
+    let themes_dir = data_dir.join(THEMES_DIR_NAME);
+    if let Err(e) = fs::create_dir_all(&themes_dir) {
+        warn!("couldn't create themes directory: {:?}", e);
+        return;
+    }
+
+    for bundled_path in BundledAssets::iter() {
+        let Some(name) = bundled_path.as_ref().strip_prefix("themes/") else {
+            continue;
+        };
+        let target = themes_dir.join(name);
+        if target.exists() {
+            continue;
+        }
+        let Some(file) = BundledAssets::get(bundled_path.as_ref()) else {
+            continue;
+        };
+        if let Err(e) = fs::write(&target, file.data.as_ref()) {
+            warn!("failed to install bundled theme '{name}': {:?}", e);
+        } else {
+            info!("installed bundled theme '{name}'");
+        }
+    }
+}
+
 /// Discovers all available theme options in the data directory.
-/// Returns a vector containing the default theme, legacy theme (if present),
-/// and any custom themes found in the themes subdirectory.
+/// Returns the follow-system entry, the built-in dark theme, the legacy theme
+/// (if present), and any custom themes found in the themes subdirectory.
 pub fn discover_theme_options(data_dir: &Path) -> Vec<ThemeOption> {
-    let mut themes = vec![ThemeOption {
-        id: None,
-        label: "Default".to_string(),
-    }];
+    // 第一项就是默认值：跟随系统
+    let mut themes = vec![
+        ThemeOption {
+            id: None,
+            label: "Follow system".to_string(),
+        },
+        ThemeOption {
+            id: Some(DARK_THEME_ID.to_string()),
+            label: "Dark".to_string(),
+        },
+    ];
 
     let legacy_theme = data_dir.join(LEGACY_THEME_PATH);
     if legacy_theme.is_file() {
@@ -468,17 +606,32 @@ pub fn discover_theme_options(data_dir: &Path) -> Vec<ThemeOption> {
 }
 
 /// Resolves a theme identifier to its relative path if the file exists.
-/// Returns None if no theme is selected or the file does not exist.
+/// `None`（以及兼容用的 `@system`）表示跟随系统，`@dark` 表示内置深色主题，
+/// 两者都返回 `None` 路径，最终落到 `Theme::default()`。
 pub fn resolve_theme_relative_path(
     data_dir: &Path,
     selected_theme: Option<&str>,
 ) -> Option<String> {
-    if let Some(selected_theme) = selected_theme {
-        let path = data_dir.join(selected_theme);
-        return path.is_file().then(|| selected_theme.to_string());
+    // 没选过（默认）或者明确选了跟随系统，都按系统外观走
+    if selected_theme.is_none() || selected_theme == Some(FOLLOW_SYSTEM_THEME_ID) {
+        if !system_prefers_light() {
+            return None;
+        }
+        return data_dir
+            .join(LIGHT_THEME_PATH)
+            .is_file()
+            .then(|| LIGHT_THEME_PATH.to_string());
     }
 
-    None
+    let Some(selected_theme) = selected_theme else {
+        return None;
+    };
+    if selected_theme == DARK_THEME_ID {
+        return None;
+    }
+
+    let path = data_dir.join(selected_theme);
+    path.is_file().then(|| selected_theme.to_string())
 }
 
 /// Resolves a theme identifier to its full filesystem path.
@@ -613,6 +766,63 @@ pub fn setup_theme(cx: &mut App, data_dir: PathBuf) {
             theme_transmitter_for_settings.update(cx, move |_, m| {
                 m.emit(theme);
             });
+        }
+    })
+    .detach();
+
+    // 选了「跟随系统」时，系统在深/浅之间切了要跟着换主题。
+    // Windows 不会主动通知我们，早先是每秒读一次注册表（延迟最多 1 秒、每秒唤醒一次）。
+    // 现在挂个监听线程阻塞在 RegNotifyChangeKeyValue 上，键一变就立刻回调；
+    // 监听建立不起来时退回原来的每秒轮询，功能不丢。
+    #[cfg(windows)]
+    let appearance_watch = spawn_theme_change_watcher();
+    #[cfg(not(windows))]
+    let appearance_watch: Option<tokio::sync::mpsc::UnboundedReceiver<()>> = None;
+
+    cx.spawn({
+        let data_dir = data_dir.clone();
+        let selected_theme_state = selected_theme_state.clone();
+        let theme_transmitter = theme_transmitter.clone();
+        async move |cx: &mut AsyncApp| {
+            let mut appearance_watch = appearance_watch;
+            let mut last_light = system_prefers_light();
+            loop {
+                match appearance_watch.as_mut() {
+                    Some(rx) => {
+                        if rx.recv().await.is_none() {
+                            // 监听线程退出了，后面改回轮询
+                            appearance_watch = None;
+                            continue;
+                        }
+                    }
+                    None => {
+                        cx.background_executor()
+                            .timer(Duration::from_millis(1000))
+                            .await;
+                    }
+                }
+
+                let now_light = system_prefers_light();
+                if now_light == last_light {
+                    continue;
+                }
+                last_light = now_light;
+
+                let selected_theme = selected_theme_state.read().unwrap().clone();
+                // 默认（None）就是跟随系统
+                let following = selected_theme
+                    .as_deref()
+                    .is_none_or(|theme| theme == FOLLOW_SYSTEM_THEME_ID);
+                if !following {
+                    continue;
+                }
+
+                info!("System appearance changed, reloading theme...");
+                let theme = load_selected_theme(&data_dir, selected_theme.as_deref());
+                theme_transmitter.update(cx, move |_, m| {
+                    m.emit(theme);
+                });
+            }
         }
     })
     .detach();

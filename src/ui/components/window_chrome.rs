@@ -3,6 +3,7 @@ use std::sync::Arc;
 use gpui::{prelude::FluentBuilder, *};
 
 use crate::ui::{
+    components::window_resize,
     constants::{APP_ROUNDING, APP_SHADOW_SIZE},
     theme::Theme,
 };
@@ -100,16 +101,17 @@ impl RenderOnce for WindowChrome {
                     .when(!tiling.bottom, |div| div.pb(shadow_size))
                     .when(!tiling.left, |div| div.pl(shadow_size))
                     .when(!tiling.right, |div| div.pr(shadow_size))
-                    .on_mouse_down(MouseButton::Left, move |e, window, _| {
+                    .on_mouse_down(MouseButton::Left, move |e, window, cx| {
                         let size = window.window_bounds().get_bounds().size;
                         let pos = e.position;
 
                         if let Some(edge) = resize_edge(pos, shadow_size, size, tiling) {
-                            window.start_window_resize(edge)
+                            window_resize::start_edge(edge, pos, window, cx)
                         };
                     }),
             })
             .size_full()
+            .child(window_resize::handles())
             .child(
                 div()
                     .font_family("Inter")
@@ -171,43 +173,25 @@ pub fn window_chrome(content: impl IntoElement) -> WindowChrome {
     WindowChrome::new(content)
 }
 
+/// 只返回能真正生效的边：右边、下边、右下角。左/上需要同时挪窗口位置，GPUI 没有这个 API。
 fn resize_edge(
     pos: Point<Pixels>,
     shadow_size: Pixels,
     size: Size<Pixels>,
     tiling: Tiling,
 ) -> Option<ResizeEdge> {
-    let edge = if pos.y < shadow_size * 2 && pos.x < shadow_size * 2 && !tiling.top && !tiling.left
-    {
-        ResizeEdge::TopLeft
-    } else if pos.y < shadow_size * 2
-        && pos.x > size.width - shadow_size * 2
-        && !tiling.top
-        && !tiling.right
-    {
-        ResizeEdge::TopRight
-    } else if pos.y < shadow_size && !tiling.top {
-        ResizeEdge::Top
-    } else if pos.y > size.height - shadow_size * 2
-        && pos.x < shadow_size * 2
-        && !tiling.bottom
-        && !tiling.left
-    {
-        ResizeEdge::BottomLeft
-    } else if pos.y > size.height - shadow_size * 2
-        && pos.x > size.width - shadow_size * 2
-        && !tiling.bottom
-        && !tiling.right
-    {
-        ResizeEdge::BottomRight
-    } else if pos.y > size.height - shadow_size && !tiling.bottom {
-        ResizeEdge::Bottom
-    } else if pos.x < shadow_size && !tiling.left {
-        ResizeEdge::Left
-    } else if pos.x > size.width - shadow_size && !tiling.right {
-        ResizeEdge::Right
-    } else {
+    let grab = shadow_size * 2.;
+    if tiling.bottom || tiling.right {
         return None;
-    };
-    Some(edge)
+    }
+
+    if pos.y > size.height - grab && pos.x > size.width - grab {
+        Some(ResizeEdge::BottomRight)
+    } else if pos.y > size.height - shadow_size {
+        Some(ResizeEdge::Bottom)
+    } else if pos.x > size.width - shadow_size {
+        Some(ResizeEdge::Right)
+    } else {
+        None
+    }
 }

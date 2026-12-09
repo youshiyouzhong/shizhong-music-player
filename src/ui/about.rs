@@ -60,18 +60,25 @@ impl RenderOnce for AboutDialog {
                                     .child(
                                         div()
                                             .font_weight(FontWeight::BOLD)
-                                            .font_family("Lexend")
-                                            .text_size(px(36.0))
-                                            .line_height(px(36.0))
-                                            .ml(px(-2.0))
+                                            .text_size(px(30.0))
+                                            .line_height(px(34.0))
+                                            .ml(px(-1.0))
                                             .child(tr!("APP_NAME")),
                                     )
                                     .child(
                                         div()
-                                            .text_size(px(13.0))
+                                            .text_size(px(11.0))
                                             .line_height(px(13.0))
                                             .text_color(theme.text_secondary)
-                                            .mt(px(1.0))
+                                            .mt(px(2.0))
+                                            .child("SHIZHONG MUSIC PLAYER"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(12.0))
+                                            .line_height(px(14.0))
+                                            .text_color(theme.text_secondary)
+                                            .mt(px(6.0))
                                             .child(crate::VERSION_STRING),
                                     ),
                             ),

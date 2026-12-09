@@ -1,6 +1,6 @@
 use std::{
     path::PathBuf,
-    sync::{Arc, LazyLock, OnceLock},
+    sync::{Arc, LazyLock, Mutex, OnceLock},
 };
 
 use gpui::{
@@ -25,6 +25,86 @@ use crate::{
 
 const SIZE_BUCKETS: [u32; 7] = [128, 192, 256, 384, 512, 768, 1024];
 const MAX_CONCURRENT_IMAGE_DECODES: usize = 4;
+
+/// 解码结果缓存的总字节预算。超过就把最久没用过的那张踢出去。
+///
+/// 之前每个元素都自己解一次：列表来回滚、进出播放页都会重新读文件 + 解码，
+/// 而 886 首全缓存又要 700MB（448px 一张就是 802KB）。64MB 大致是
+/// 「一屏列表的缩略图 + 播放页那几张」的规模，再多也会被淘汰。
+const IMAGE_MEMO_BUDGET: u64 = 64 * 1024 * 1024;
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct MemoKey {
+    key: ManagedImageKey,
+    thumb: bool,
+    bucket: Option<u32>,
+}
+
+struct MemoEntry {
+    /// None 表示「这张图没有封面」，也缓存，免得反复去解文件。
+    image: Option<Arc<RenderImage>>,
+    bytes: u64,
+    last_used: u64,
+}
+
+#[derive(Default)]
+struct ImageMemo {
+    entries: rustc_hash::FxHashMap<MemoKey, MemoEntry>,
+    bytes: u64,
+    tick: u64,
+}
+
+static IMAGE_MEMO: LazyLock<Mutex<ImageMemo>> = LazyLock::new(|| Mutex::new(ImageMemo::default()));
+
+fn render_image_bytes(image: &RenderImage) -> u64 {
+    image.as_bytes(0).map(|b| b.len() as u64).unwrap_or(0)
+}
+
+/// 命中返回 `Some(Some(image))`，命中「没有封面」返回 `Some(None)`，没命中才是 `None`。
+fn memo_lookup(key: &MemoKey) -> Option<Option<Arc<RenderImage>>> {
+    let mut memo = IMAGE_MEMO.lock().ok()?;
+    memo.tick += 1;
+    let tick = memo.tick;
+    let entry = memo.entries.get_mut(key)?;
+    entry.last_used = tick;
+    Some(entry.image.clone())
+}
+
+fn memo_store(key: MemoKey, image: Option<Arc<RenderImage>>) {
+    let Ok(mut memo) = IMAGE_MEMO.lock() else {
+        return;
+    };
+    let bytes = image.as_ref().map(|img| render_image_bytes(img)).unwrap_or(0);
+    memo.tick += 1;
+    let last_used = memo.tick;
+
+    if let Some(previous) = memo.entries.insert(
+        key,
+        MemoEntry {
+            image,
+            bytes,
+            last_used,
+        },
+    ) {
+        memo.bytes = memo.bytes.saturating_sub(previous.bytes);
+    }
+    memo.bytes += bytes;
+
+    while memo.bytes > IMAGE_MEMO_BUDGET {
+        let Some(oldest) = memo
+            .entries
+            .iter()
+            .min_by_key(|(_, entry)| entry.last_used)
+            .map(|(key, _)| key.clone())
+        else {
+            break;
+        };
+        let Some(removed) = memo.entries.remove(&oldest) else {
+            break;
+        };
+        memo.bytes = memo.bytes.saturating_sub(removed.bytes);
+    }
+}
 
 // A full-art decode can temporarily hold the encoded image, a 1024px RGBA image, and the
 // resized output. Keep scrolling from starting enough of these at once to inflate the heap.
@@ -86,7 +166,24 @@ fn decode_to_render_image(data: &[u8], max_px: Option<u32>) -> anyhow::Result<Ar
     decode_rgba_to_render_image(image, max_px)
 }
 
-#[derive(Clone, PartialEq)]
+/// 取出解码后的像素（BGR 顺序，alpha 在最后），给需要自己做像素处理的调用方用。
+/// 比如播放页那张要跟着唱片一起转的封面。
+pub async fn load_pixels(
+    key: &ManagedImageKey,
+    pool: SqlitePool,
+    max_px: u32,
+) -> Option<(u32, u32, Vec<u8>)> {
+    let image = key.retrieve(pool, false, Some(max_px)).await.ok().flatten()?;
+    let size = image.size(0);
+    let width = u32::try_from(size.width.0).ok()?;
+    let height = u32::try_from(size.height.0).ok()?;
+    if width == 0 || height == 0 {
+        return None;
+    }
+    Some((width, height, image.as_bytes(0)?.to_vec()))
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub enum ManagedImageKey {
     Album(i64),
     Track(i64),
@@ -95,6 +192,28 @@ pub enum ManagedImageKey {
 
 impl ManagedImageKey {
     async fn retrieve(
+        &self,
+        pool: SqlitePool,
+        thumb: bool,
+        max_px: Option<u32>,
+    ) -> anyhow::Result<Option<Arc<RenderImage>>> {
+        let memo_key = MemoKey {
+            key: self.clone(),
+            thumb,
+            bucket: max_px,
+        };
+        if let Some(hit) = memo_lookup(&memo_key) {
+            return Ok(hit);
+        }
+
+        let result = self.decode(pool, thumb, max_px).await;
+        if let Ok(image) = &result {
+            memo_store(memo_key, image.clone());
+        }
+        result
+    }
+
+    async fn decode(
         &self,
         pool: SqlitePool,
         thumb: bool,

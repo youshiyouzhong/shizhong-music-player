@@ -2,3 +2,12 @@
 # this leads to correct code, it just looks silly
 [env]
 CFLAGS_aarch64_pc_windows_msvc = "-D__x86__"
+
+# 编译结果落本地磁盘缓存（默认 10 GiB，位置 %LOCALAPPDATA%\Mozilla\sccache\cache）。
+#
+# 实测（2026-12-09）在这个项目上不划算，默认关掉：release 用了 lto = "thin"，
+# sccache 判这个 crate 不可缓存（4 次请求全进 Non-cacheable），改一行业务代码
+# 还是重编整个 crate，反而白读 39 秒（2m53s → 3m32s）。只有 clean 之后重编依赖、
+# 或者换 target 目录才划算，需要的时候把下面一行取消注释即可。
+# [build]
+# rustc-wrapper = "sccache"

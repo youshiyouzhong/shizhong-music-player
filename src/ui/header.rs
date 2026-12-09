@@ -7,7 +7,7 @@ use super::{models::Models, theme::Theme};
 use crate::{
     library::scan::ScanEvent,
     ui::components::{
-        icons::{FOLDER_BOLT, FOLDER_SEARCH, HUMMINGBIRD, icon},
+        icons::{APP_ICON, FOLDER_BOLT, FOLDER_SEARCH, icon},
         menu_bar::MenuBar,
         tooltip::build_complex_tooltip,
         window_header::header,
@@ -42,8 +42,16 @@ impl Render for Header {
     fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
         let mut header = header().main_window(true);
 
+        // 品牌图标：GPUI 的 SVG 只渲染成 alpha 蒙版（会被染成文字色），
+        // 要保留绿色底板就得走图片
         if cfg!(not(target_os = "macos")) {
-            header = header.left(icon(HUMMINGBIRD).size(px(18.0)).ml(px(7.0)).mr(px(18.0)));
+            header = header.left(
+                gpui::img(APP_ICON)
+                    .w(px(18.0))
+                    .h(px(18.0))
+                    .ml(px(7.0))
+                    .mr(px(18.0)),
+            );
         }
 
         if let Some(menu_bar) = self.menu_bar.clone() {

@@ -50,7 +50,7 @@ pub enum CommandCategory {
 impl CommandCategory {
     fn label(self) -> I18nString {
         match self {
-            Self::Hummingbird => tr!("ACTION_GROUP_HUMMINGBIRD", "Hummingbird"),
+            Self::Hummingbird => tr!("ACTION_GROUP_HUMMINGBIRD", "始终音乐"),
             Self::Playback => tr!("ACTION_GROUP_PLAYBACK", "Playback"),
             Self::Queue => tr!("ACTION_GROUP_QUEUE", "Queue"),
             Self::Playlist => tr!("ACTION_GROUP_PLAYLIST", "Playlist"),

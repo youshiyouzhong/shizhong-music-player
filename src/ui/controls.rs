@@ -62,12 +62,17 @@ pub struct Controls {
 }
 
 impl Controls {
-    pub fn new(cx: &mut App, show_queue: Entity<bool>, show_lyrics: Entity<bool>) -> Entity<Self> {
+    pub fn new(
+        cx: &mut App,
+        show_queue: Entity<bool>,
+        show_lyrics: Entity<bool>,
+        show_now_playing: Entity<bool>,
+    ) -> Entity<Self> {
         let models = cx.global::<Models>();
         let left_width = models.controls_left_width.clone();
         let right_width = models.controls_right_width.clone();
         cx.new(|cx| Self {
-            info_section: InfoSection::new(cx),
+            info_section: InfoSection::new(cx, show_now_playing),
             scrubber: Scrubber::new(cx),
             secondary_controls: SecondaryControls::new(cx, show_queue, show_lyrics),
             left_width,
@@ -133,6 +138,7 @@ pub struct InfoSection {
     >,
     queue_item_subscription: Option<Subscription>,
     library_track: Entity<AsyncResource<Option<PathBuf>, Option<CurrentLibraryTrackData>>>,
+    show_now_playing: Entity<bool>,
 }
 
 #[derive(Clone)]
@@ -271,7 +277,7 @@ impl InfoSection {
             .unwrap_or_else(|| tr!("UNKNOWN_TRACK", "Unknown Track").into())
     }
 
-    pub fn new(cx: &mut App) -> Entity<Self> {
+    pub fn new(cx: &mut App, show_now_playing: Entity<bool>) -> Entity<Self> {
         cx.new(|cx| {
             let metadata_model = cx.global::<Models>().metadata.clone();
             let playback_info = cx.global::<PlaybackInfo>().clone();
@@ -342,6 +348,7 @@ impl InfoSection {
                 queue_item_data: None,
                 queue_item_subscription: None,
                 library_track,
+                show_now_playing,
             };
             update_track_metadata(&mut info_section, &initial_metadata);
             resolve_queue_item_metadata(&mut info_section, cx);
@@ -419,6 +426,11 @@ impl Render for InfoSection {
                                     cx.notify();
                                 }
                             }))
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.show_now_playing.write(cx, true);
+                                cx.notify();
+                            }))
                             .when_some(image_key, |this: Stateful<Div>, key| {
                                 this.when(self.is_hovering_art, |this: Stateful<Div>| {
                                     this.child(
@@ -466,7 +478,7 @@ impl Render for InfoSection {
                                 .pb(px(6.0))
                                 .child(tr!(
                                     "APP_NAME",
-                                    "Hummingbird",
+                                    "始终音乐",
                                     #description="Use the english name everywhere unless this \
                                         is strictly disagreeable.
                                 ")),

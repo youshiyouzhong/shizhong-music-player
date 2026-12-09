@@ -62,6 +62,7 @@ use super::{
     header::Header,
     library::Library,
     models::{self, CurrentTrack, Models, PlaybackInfo, build_models},
+    now_playing::NowPlaying,
     right_sidebar::RightSidebar,
     search::SearchView,
     settings::close_orphaned_settings_windows,
@@ -78,6 +79,8 @@ struct MainWindow {
     pub artist_picker: Entity<ArtistPickerView>,
     pub show_queue: Entity<bool>,
     pub show_lyrics: Entity<bool>,
+    pub show_now_playing: Entity<bool>,
+    pub now_playing: Entity<NowPlaying>,
     pub show_about: Entity<bool>,
     pub about_focus: FocusHandle,
     pub missing_folder_dialog: Entity<MissingFolderDialog>,
@@ -106,9 +109,20 @@ impl Render for MainWindow {
                 ScanEvent::WaitingForMissingFolderDecision { .. }
             );
         let show_sidebar = *self.show_queue.read(cx) || *self.show_lyrics.read(cx);
+        let show_now_playing = *self.show_now_playing.read(cx);
+
+        // 全屏播放页：整窗替换主界面，而不是叠一层浮层
+        if show_now_playing {
+            return div()
+                .key_context("app")
+                .size_full()
+                .child(self.now_playing.clone())
+                .into_any_element();
+        }
 
         div()
             .key_context("app")
+            .relative()
             .size_full()
             .on_action(|_: &ClearSelection, _, cx| handle_clear_selection(cx))
             .child(window_chrome(
@@ -171,6 +185,7 @@ impl Render for MainWindow {
                     })
                     .child(self.toast_layer.clone()),
             ))
+            .into_any_element()
     }
 }
 
@@ -222,12 +237,14 @@ fn main_window_bounds(cx: &mut App) -> WindowBounds {
 
     if let Some(window_information) = window_information {
         if window_information.maximized {
-            WindowBounds::Maximized(Bounds::centered(None, window_information.size, cx))
+            // Windows 的标准最大化只铺到工作区，任务栏那条永远空着；这里用无边框
+            // 全屏把整块屏占满，退出时 GPUI 会自己回到进全屏前的窗口矩形。
+            WindowBounds::Fullscreen(Bounds::centered(None, window_information.size, cx))
         } else {
             WindowBounds::Windowed(Bounds::centered(None, window_information.size, cx))
         }
     } else {
-        WindowBounds::Maximized(Bounds::centered(None, size(px(1024.0), px(700.0)), cx))
+        WindowBounds::Windowed(Bounds::centered(None, size(px(1024.0), px(700.0)), cx))
     }
 }
 
@@ -239,7 +256,8 @@ fn main_window_options(
         window_bounds: Some(window_bounds),
         window_background,
         window_decorations: Some(WindowDecorations::Client),
-        window_min_size: Some(size(px(800.0), px(600.0))),
+        // 允许缩到「小窗」尺寸（播放页迷你形态 380×560）
+        window_min_size: Some(size(px(360.0), px(420.0))),
         titlebar: Some(TitlebarOptions {
             title: Some(tr!("APP_NAME").into()),
             appears_transparent: true,
@@ -262,6 +280,7 @@ fn build_main_window(
     let window_title = tr!("APP_NAME").to_string();
     window.set_window_title(&window_title);
 
+
     let palette = CommandPalette::new(cx, window);
     cx.set_global(CommandPaletteHolder::new(palette.clone()));
 
@@ -275,7 +294,8 @@ fn build_main_window(
         cx.observe_window_bounds(window, |_, window, cx| {
             let window_information = cx.global::<Models>().window_information.clone();
 
-            let maximized = window.is_maximized();
+            // 全屏也算"最大化"，这样窗口化尺寸不会被整屏尺寸污染
+            let maximized = window.is_maximized() || window.is_fullscreen();
             let size = if maximized {
                 window_information.read(cx).clone()
             } else {
@@ -295,6 +315,7 @@ fn build_main_window(
 
         let show_queue = cx.global::<Models>().show_queue.clone();
         let show_lyrics = cx.global::<Models>().show_lyrics.clone();
+        let show_now_playing = cx.global::<Models>().show_now_playing.clone();
         let show_about = cx.global::<Models>().show_about.clone();
         let about_focus = cx.focus_handle();
 
@@ -304,7 +325,14 @@ fn build_main_window(
         .detach();
 
         MainWindow {
-            controls: Controls::new(cx, show_queue.clone(), show_lyrics.clone()),
+            controls: Controls::new(
+                cx,
+                show_queue.clone(),
+                show_lyrics.clone(),
+                show_now_playing.clone(),
+            ),
+            now_playing: NowPlaying::new(cx, show_now_playing.clone()),
+            show_now_playing,
             right_sidebar: RightSidebar::new(cx, show_queue.clone(), show_lyrics.clone()),
             library: Library::new(cx),
             header: Header::new(cx),
@@ -383,6 +411,7 @@ pub fn run() -> anyhow::Result<()> {
 
         find_fonts(cx).expect("unable to load fonts");
         setup_settings(cx, data_dir.join("settings.json"));
+        crate::ui::theme::install_bundled_themes(&data_dir);
         setup_theme(cx, data_dir.clone());
 
         let settings = cx.global::<SettingsGlobal>().model.read(cx);
