@@ -7,8 +7,8 @@ license = "Apache-2.0"
 readme = "README.md"
 categories = ["multimedia::audio"]
 
-# 包名保持 shizhong（`CARGO_PKG_NAME`、数据目录都按它走），
-# 只把可执行文件名换成 shizhong-music-player，任务管理器里看到的就是这个。
+# 包名用 shizhong，和上游不同，只有 crate 名、Cargo.lock 和中间产物路径会跟着变。
+# 数据目录与对外显示名都不看它：前者在 `src/paths.rs` 的三常量里，后者靠 bin 名加 APP_NAME。
 [[bin]]
 name = "shizhong-music-player"
 path = "src/main.rs"

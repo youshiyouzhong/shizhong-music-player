@@ -2,6 +2,12 @@ use std::{ffi::OsStr, path::PathBuf, sync::OnceLock};
 
 use directories::ProjectDirs;
 
+/// 应用身份，决定数据、配置、日志目录落在哪。
+/// Windows 上只用到 organization 和 application，qualifier 只在 macOS/Linux 参与路径。
+const QUALIFIER: &str = "com";
+const ORGANIZATION: &str = "youshiyouzhong";
+const APPLICATION: &str = "shizhong-music-player";
+
 static PROJECT_DIRS: OnceLock<ProjectDirs> = OnceLock::new();
 
 pub fn project_dirs() -> &'static ProjectDirs {
@@ -13,7 +19,7 @@ pub fn project_dirs() -> &'static ProjectDirs {
             return legacy_dirs;
         }
 
-        directories::ProjectDirs::from("org", "mailliw", "hummingbird")
+        directories::ProjectDirs::from(QUALIFIER, ORGANIZATION, APPLICATION)
             .expect("couldn't generate project dirs")
     })
 }
@@ -46,7 +52,11 @@ fn default_log_dir(dirs: &ProjectDirs) -> PathBuf {
 
     #[cfg(not(target_os = "linux"))]
     {
-        dirs.data_local_dir().to_path_buf()
+        // 日志放 data 目录旁边单独的 logs，别和数据文件挤在一起
+        dirs.data_local_dir()
+            .parent()
+            .map(|base| base.join("logs"))
+            .unwrap_or_else(|| dirs.data_local_dir().to_path_buf())
     }
 }
 
@@ -56,7 +66,7 @@ mod tests {
 
     #[test]
     fn default_log_dir_uses_platform_default() {
-        let dirs = ProjectDirs::from("org", "mailliw", "hummingbird").unwrap();
+        let dirs = ProjectDirs::from(QUALIFIER, ORGANIZATION, APPLICATION).unwrap();
 
         #[cfg(target_os = "linux")]
         assert_eq!(
@@ -65,12 +75,15 @@ mod tests {
         );
 
         #[cfg(not(target_os = "linux"))]
-        assert_eq!(default_log_dir(&dirs), dirs.data_local_dir().to_path_buf());
+        assert_eq!(
+            default_log_dir(&dirs),
+            dirs.data_local_dir().parent().unwrap().join("logs")
+        );
     }
 
     #[test]
     fn log_dir_prefers_environment_override() {
-        let dirs = ProjectDirs::from("org", "mailliw", "hummingbird").unwrap();
+        let dirs = ProjectDirs::from(QUALIFIER, ORGANIZATION, APPLICATION).unwrap();
         let override_dir = std::env::temp_dir().join("hummingbird-log-override");
 
         assert_eq!(
@@ -81,7 +94,7 @@ mod tests {
 
     #[test]
     fn empty_log_dir_override_is_ignored() {
-        let dirs = ProjectDirs::from("org", "mailliw", "hummingbird").unwrap();
+        let dirs = ProjectDirs::from(QUALIFIER, ORGANIZATION, APPLICATION).unwrap();
 
         assert_eq!(
             log_dir_in(&dirs, Some(OsStr::new(""))),

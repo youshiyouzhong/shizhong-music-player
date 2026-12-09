@@ -71,7 +71,11 @@ impl RenderOnce for AboutDialog {
                                             .line_height(px(13.0))
                                             .text_color(theme.text_secondary)
                                             .mt(px(2.0))
-                                            .child("SHIZHONG MUSIC PLAYER"),
+                                            .child(tr!(
+                                                "APP_SUBTITLE",
+                                                "SHIZHONG MUSIC PLAYER",
+                                                #description="About page subtitle, shown under the app name."
+                                            )),
                                     )
                                     .child(
                                         div()

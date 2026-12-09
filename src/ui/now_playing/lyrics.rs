@@ -123,8 +123,10 @@ impl NowPlayingLyrics {
         self.follow_pending = false;
         self.scroll_follow.cancel();
         self.last_user_interaction_at = None;
-        self.scroll_handle
-            .set_offset(Point { x: px(0.0), y: px(0.0) });
+        self.scroll_handle.set_offset(Point {
+            x: px(0.0),
+            y: px(0.0),
+        });
     }
 
     fn register_user_interaction(&mut self) {
@@ -139,9 +141,7 @@ impl NowPlayingLyrics {
     }
 
     fn needs_animation_frame(&self) -> bool {
-        self.follow_pending
-            || self.scroll_follow.is_active()
-            || self.has_recent_user_interaction()
+        self.follow_pending || self.scroll_follow.is_active() || self.has_recent_user_interaction()
     }
 
     fn schedule_follow_frame(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -180,7 +180,8 @@ impl NowPlayingLyrics {
                 FollowTarget::Target(target_scroll_top) => {
                     let scroll_handle: ScrollableHandle = self.scroll_handle.clone().into();
                     if reduced_motion {
-                        self.scroll_follow.jump_to(&scroll_handle, target_scroll_top);
+                        self.scroll_follow
+                            .jump_to(&scroll_handle, target_scroll_top);
                     } else {
                         self.scroll_follow
                             .animate_to(&scroll_handle, target_scroll_top);

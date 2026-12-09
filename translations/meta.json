@@ -7,85 +7,85 @@
   },
   "ABOUT_COMMUNITY_BEFORE_LINKS": {
     "context": "about.rs",
-    "definedIn": "src/ui/about.rs:122",
+    "definedIn": "src/ui/about.rs:126",
     "plural": false,
     "description": null
   },
   "ABOUT_COMMUNITY_DISCORD": {
     "context": "about.rs",
-    "definedIn": "src/ui/about.rs:135",
+    "definedIn": "src/ui/about.rs:139",
     "plural": false,
     "description": null
   },
   "ABOUT_COMMUNITY_END": {
     "context": "about.rs",
-    "definedIn": "src/ui/about.rs:139",
+    "definedIn": "src/ui/about.rs:143",
     "plural": false,
     "description": null
   },
   "ABOUT_COMMUNITY_MIDDLE": {
     "context": "about.rs",
-    "definedIn": "src/ui/about.rs:129",
+    "definedIn": "src/ui/about.rs:133",
     "plural": false,
     "description": null
   },
   "ABOUT_COMMUNITY_WEBSITE": {
     "context": "about.rs",
-    "definedIn": "src/ui/about.rs:127",
+    "definedIn": "src/ui/about.rs:131",
     "plural": false,
     "description": null
   },
   "ABOUT_COPYRIGHT": {
     "context": "about.rs",
-    "definedIn": "src/ui/about.rs:142",
+    "definedIn": "src/ui/about.rs:146",
     "plural": false,
     "description": null
   },
   "ABOUT_LICENSE_AFTER_LINK": {
     "context": "about.rs",
-    "definedIn": "src/ui/about.rs:162",
+    "definedIn": "src/ui/about.rs:166",
     "plural": false,
     "description": null
   },
   "ABOUT_LICENSE_BEFORE_LINK": {
     "context": "about.rs",
-    "definedIn": "src/ui/about.rs:150",
+    "definedIn": "src/ui/about.rs:154",
     "plural": false,
     "description": null
   },
   "ABOUT_LICENSE_LINK": {
     "context": "about.rs",
-    "definedIn": "src/ui/about.rs:158",
+    "definedIn": "src/ui/about.rs:162",
     "plural": false,
     "description": null
   },
   "ABOUT_LINKS_BUG": {
     "context": "about.rs",
-    "definedIn": "src/ui/about.rs:108",
+    "definedIn": "src/ui/about.rs:112",
     "plural": false,
     "description": null
   },
   "ABOUT_LINKS_CODE": {
     "context": "about.rs",
-    "definedIn": "src/ui/about.rs:115",
+    "definedIn": "src/ui/about.rs:119",
     "plural": false,
     "description": null
   },
   "ABOUT_LINKS_END": {
     "context": "about.rs",
-    "definedIn": "src/ui/about.rs:117",
+    "definedIn": "src/ui/about.rs:121",
     "plural": false,
     "description": null
   },
   "ABOUT_LINKS_MIDDLE": {
     "context": "about.rs",
-    "definedIn": "src/ui/about.rs:110",
+    "definedIn": "src/ui/about.rs:114",
     "plural": false,
     "description": null
   },
   "ABOUT_LINKS_START": {
     "context": "about.rs",
-    "definedIn": "src/ui/about.rs:96",
+    "definedIn": "src/ui/about.rs:100",
     "plural": false,
     "description": "Because the UI framework we use doesn't support inline elements, we have to use a seperate string for each part of this text. Use a zero-width space (U+200B) if a part isn't needed."
   },
@@ -286,6 +286,12 @@
     "definedIn": "src/ui/controls.rs:480",
     "plural": false,
     "description": "Use the english name everywhere unless this is strictly disagreeable.\n                                "
+  },
+  "APP_SUBTITLE": {
+    "context": "about.rs",
+    "definedIn": "src/ui/about.rs:75",
+    "plural": false,
+    "description": "About page subtitle, shown under the app name."
   },
   "ARTISTS": {
     "context": "sidebar.rs",

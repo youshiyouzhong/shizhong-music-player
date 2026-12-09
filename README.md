@@ -28,7 +28,7 @@
 - 顶栏换成自家品牌图标，浅色主题配了一套 77 个线宽 1.5 的 svg 图标。
 - 中文文案逐条校对过。
 
-包名仍然是 `shizhong`，没有跟着改：数据目录由 `ProjectDirs::from("org", "mailliw", "hummingbird")` 决定，改包名会让程序认不出原来的曲库、播放列表和播放统计，等于全部重新扫描。
+包名跟着上游，`[package] name = "hummingbird"`，对外显示的名字全靠 `[[bin]] name` 和翻译键 `APP_NAME`，这样上游改 Cargo.toml 时几乎不会冲突。数据目录由 `src/paths.rs` 顶部的三个常量决定（`com` / `youshiyouzhong` / `shizhong-music-player`），想换目录只改这三行，不用动上游那套路径代码。
 
 ### 3. 主题
 
@@ -84,7 +84,7 @@ Last.fm 打点需要环境变量 `LASTFM_API_KEY` 和 `LASTFM_API_SECRET`，也�
 ## 数据目录
 
 ```
-%APPDATA%\mailliw\hummingbird\data\
+%APPDATA%\youshiyouzhong\shizhong-music-player\data\
 ├── library.db             曲库（SQLite）
 ├── settings.json          设置
 ├── app_data.json          窗口尺寸、最大化状态
@@ -93,7 +93,9 @@ Last.fm 打点需要环境变量 `LASTFM_API_KEY` 和 `LASTFM_API_SECRET`，也�
 └── themes\                主题文件
 ```
 
-想重置就删掉整个 `data` 目录，代价是曲库要重新扫描。
+想重置就删掉整个 `data` 目录，代价是曲库要重新扫描。从旧目录（`%APPDATA%\mailliw\hummingbird\data`）搬过来时整目录复制到新位置即可，文件名保持原样。
+
+日志单独放在 `%LOCALAPPDATA%\youshiyouzhong\shizhong-music-player\logs\shizhong.log`，不跟数据文件混在一起。单个文件 1 MB 轮转，保留最近 4 个。
 
 ## 已知限制
 
