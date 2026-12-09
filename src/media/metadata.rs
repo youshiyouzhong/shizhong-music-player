@@ -4,6 +4,77 @@ use smallvec::SmallVec;
 
 use crate::media::numbering::{NumberDisplayMode, parse_track_number};
 
+/// 老 mp3 标签乱码兜底：ID3v2.3 及更早的文本帧只声明 latin1/UTF-16，很多老华语文件
+/// 往 latin1 帧里塞了 GBK 或 Big5 字节，读出来就是「ÅÓÁú」这种全落在 latin1 码位的怪串。
+///
+/// 判定尽量保守，下面四条同时成立才改写：
+/// 1. 整串能反推成单字节（纯 latin1，或 cp1252 才有的 š/™ 之类）；
+/// 2. 高位字节至少 3 个，ASCII 为主的串不动；
+/// 3. 按 GB18030 或 Big5 解出来没有非法字节；
+/// 4. 解出来的非 ASCII 字符里汉字占八成以上，且不含日文假名
+///    （假名说明这段字节落在 GBK 的符号区，解出来是「禣ド睲」这种假中文，
+///    这时交给 Big5 再试一次，台湾老 mp3 就是「費玉清」被 GBK 解成「禣ド睲」）。
+///
+/// 第 4 条按「非 ASCII 字符」算占比而不是整串，带 `www.6621.com` 网址水印的老标题
+/// 才修得回来，纯 ASCII 和正常西文标签仍然不动。
+pub(crate) fn repair_mojibake(value: String) -> String {
+    let bytes: Vec<u8> = if value.chars().all(|c| (c as u32) <= 0xFF) {
+        value.chars().map(|c| c as u32 as u8).collect()
+    } else {
+        let (encoded, _, had_errors) = encoding_rs::WINDOWS_1252.encode(&value);
+        if had_errors {
+            return value;
+        }
+        encoded.into_owned()
+    };
+
+    if bytes.iter().filter(|byte| **byte >= 0x80).count() < 3 {
+        return value;
+    }
+
+    // 大陆老 mp3 是 GBK，港台老 mp3 是 Big5：前者先试，不成立再试后者
+    if let Some(decoded) = decode_chinese(&bytes, encoding_rs::GB18030) {
+        return decoded;
+    }
+    if let Some(decoded) = decode_chinese(&bytes, encoding_rs::BIG5) {
+        return decoded;
+    }
+    value
+}
+
+/// 按给定编码解一段单字节串，只有解出来是「像样的中文」才接受：
+/// 没有非法字节、非 ASCII 字符里汉字占八成以上、不含日文假名。
+fn decode_chinese(bytes: &[u8], encoding: &'static encoding_rs::Encoding) -> Option<String> {
+    let (decoded, _, had_errors) = encoding.decode(bytes);
+    // 有非法字节就压根不是这个编码
+    if had_errors {
+        return None;
+    }
+    let decoded = decoded.into_owned();
+
+    let non_ascii = decoded
+        .chars()
+        .filter(|c| !c.is_ascii() && !c.is_whitespace())
+        .count();
+    if non_ascii == 0 {
+        return None;
+    }
+    if decoded
+        .chars()
+        .any(|c| ('\u{3040}'..='\u{30FF}').contains(&c))
+    {
+        return None;
+    }
+    let han = decoded
+        .chars()
+        .filter(|c| ('\u{4E00}'..='\u{9FFF}').contains(c))
+        .count();
+    if han < 2 || han * 5 < non_ascii * 4 {
+        return None;
+    }
+    Some(decoded)
+}
+
 pub fn parse_rg_float_str(value: &str) -> Option<f64> {
     value.trim().parse().ok()
 }
@@ -467,5 +538,63 @@ mod tests {
         disc_number_parses("2", 2, None, None);
         disc_number_parses("3", 3, None, None);
         disc_number_parses("9999", 9999, None, None);
+    }
+
+    #[test]
+    fn repairs_gbk_that_was_read_as_latin1() {
+        // 「天有情天有雨」的 GBK 字节被当成 latin1 展开后的样子
+        let garbled: String = [
+            0xCCu8, 0xEC, 0xD3, 0xD0, 0xC7, 0xE9, 0xCC, 0xEC, 0xD3, 0xD0, 0xD3, 0xEA,
+        ]
+        .into_iter()
+        .map(|b| b as char)
+        .collect();
+        assert_eq!(super::repair_mojibake(garbled), "天有情天有雨");
+    }
+
+    #[test]
+    fn repairs_gbk_that_carries_a_url_watermark() {
+        // 老资源站打水印的标题，ASCII 网址不能把汉字占比拉低到门槛以下
+        assert_eq!(
+            super::repair_mojibake("ÅÓÁú-Á½Ö»ºûµû - www.6621.com".to_string()),
+            "庞龙-两只蝴蝶 - www.6621.com"
+        );
+        assert_eq!(
+            super::repair_mojibake("www.fydmc.com·ÉÑïDJÉè±¸Íø".to_string()),
+            "www.fydmc.com飞扬DJ设备网"
+        );
+        assert_eq!(
+            super::repair_mojibake("ÁïÁïµÄÇé¸è www.2651.cn".to_string()),
+            "溜溜的情歌 www.2651.cn"
+        );
+        assert_eq!(
+            super::repair_mojibake("2008Äê06ÔÂ·ÝÖÐÎÄÎèÇú".to_string()),
+            "2008年06月份中文舞曲"
+        );
+    }
+
+    #[test]
+    fn repairs_big5_that_was_read_as_latin1() {
+        // 台湾老 mp3：同一段字节 GBK 解出来是「禣ド睲」这种假中文，得回落到 Big5
+        assert_eq!(super::repair_mojibake("¶O¥É²M".to_string()), "費玉清");
+        assert_eq!(
+            super::repair_mojibake("03 §A¬O§Ú¥Ã»·ªº¶m·T".to_string()),
+            "03 你是我永遠的鄉愁"
+        );
+    }
+
+    #[test]
+    fn keeps_plain_ascii_and_chinese() {
+        assert_eq!(super::repair_mojibake("Hello".to_string()), "Hello");
+        assert_eq!(super::repair_mojibake("小幸运".to_string()), "小幸运");
+    }
+
+    #[test]
+    fn keeps_short_accented_latin() {
+        // 一两个重音字母是正常外文标签，不能动
+        assert_eq!(
+            super::repair_mojibake("Café del Mar".to_string()),
+            "Café del Mar"
+        );
     }
 }

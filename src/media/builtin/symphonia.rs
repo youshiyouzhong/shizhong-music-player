@@ -33,7 +33,7 @@ use crate::{
             ChannelRetrievalError, FrameDurationError, MetadataError, OpenError, PlaybackReadError,
             PlaybackStartError, SeekError, TrackDurationError,
         },
-        metadata::{Metadata, MetadataTag, apply_tag},
+        metadata::{Metadata, MetadataTag, apply_tag, repair_mojibake},
         pipeline::{
             AudioBlock, AudioBlockError, AudioDiscontinuity, DecodeResult, MAX_AUDIO_CHANNELS,
             MAX_PACKET_FRAMES,
@@ -219,45 +219,75 @@ impl SymphoniaStream {
         for tag in tags {
             let meta_tag = if let Some(ref std_tag) = tag.std {
                 match std_tag {
-                    StandardTag::TrackTitle(s) => Some(MetadataTag::Name((**s).clone())),
-                    StandardTag::Artist(s) => Some(MetadataTag::Artist((**s).clone())),
-                    StandardTag::AlbumArtist(s) => Some(MetadataTag::AlbumArtist((**s).clone())),
-                    StandardTag::OriginalArtist(s) => {
-                        Some(MetadataTag::OriginalArtist((**s).clone()))
+                    StandardTag::TrackTitle(s) => {
+                        Some(MetadataTag::Name(repair_mojibake((**s).to_string())))
                     }
-                    StandardTag::Composer(s) => Some(MetadataTag::Composer((**s).clone())),
-                    StandardTag::Album(s) => Some(MetadataTag::Album((**s).clone())),
-                    StandardTag::Genre(s) => Some(MetadataTag::Genre((**s).clone())),
-                    StandardTag::Grouping(s) => Some(MetadataTag::Grouping((**s).clone())),
+                    StandardTag::Artist(s) => {
+                        Some(MetadataTag::Artist(repair_mojibake((**s).to_string())))
+                    }
+                    StandardTag::AlbumArtist(s) => {
+                        Some(MetadataTag::AlbumArtist(repair_mojibake((**s).to_string())))
+                    }
+                    StandardTag::OriginalArtist(s) => Some(MetadataTag::OriginalArtist(
+                        repair_mojibake((**s).to_string()),
+                    )),
+                    StandardTag::Composer(s) => {
+                        Some(MetadataTag::Composer(repair_mojibake((**s).to_string())))
+                    }
+                    StandardTag::Album(s) => {
+                        Some(MetadataTag::Album(repair_mojibake((**s).to_string())))
+                    }
+                    StandardTag::Genre(s) => {
+                        Some(MetadataTag::Genre(repair_mojibake((**s).to_string())))
+                    }
+                    StandardTag::Grouping(s) => {
+                        Some(MetadataTag::Grouping(repair_mojibake((**s).to_string())))
+                    }
                     StandardTag::Bpm(n) => Some(MetadataTag::Bpm(*n)),
                     StandardTag::CompilationFlag(b) => Some(MetadataTag::Compilation(*b)),
-                    StandardTag::ReleaseDate(s) => Some(MetadataTag::Date((**s).clone())),
+                    StandardTag::ReleaseDate(s) => {
+                        Some(MetadataTag::Date(repair_mojibake((**s).to_string())))
+                    }
                     StandardTag::TrackNumber(n) => Some(MetadataTag::TrackNumber(n.to_string())),
                     StandardTag::TrackTotal(n) => Some(MetadataTag::TrackTotal(*n)),
                     StandardTag::DiscNumber(n) => Some(MetadataTag::DiscNumber(n.to_string())),
                     StandardTag::DiscTotal(n) => Some(MetadataTag::DiscTotal(*n)),
-                    StandardTag::Label(s) => Some(MetadataTag::Label((**s).clone())),
-                    StandardTag::IdentCatalogNumber(s) => Some(MetadataTag::Catalog((**s).clone())),
-                    StandardTag::IdentIsrc(s) => Some(MetadataTag::Isrc((**s).clone())),
-                    StandardTag::SortAlbum(s) => Some(MetadataTag::SortAlbum((**s).clone())),
-                    StandardTag::SortAlbumArtist(s) => Some(MetadataTag::ArtistSort((**s).clone())),
+                    StandardTag::Label(s) => {
+                        Some(MetadataTag::Label(repair_mojibake((**s).to_string())))
+                    }
+                    StandardTag::IdentCatalogNumber(s) => {
+                        Some(MetadataTag::Catalog(repair_mojibake((**s).to_string())))
+                    }
+                    StandardTag::IdentIsrc(s) => {
+                        Some(MetadataTag::Isrc(repair_mojibake((**s).to_string())))
+                    }
+                    StandardTag::SortAlbum(s) => {
+                        Some(MetadataTag::SortAlbum(repair_mojibake((**s).to_string())))
+                    }
+                    StandardTag::SortAlbumArtist(s) => {
+                        Some(MetadataTag::ArtistSort(repair_mojibake((**s).to_string())))
+                    }
                     StandardTag::MusicBrainzAlbumId(s) => {
-                        Some(MetadataTag::MbidAlbum((**s).clone()))
+                        Some(MetadataTag::MbidAlbum(repair_mojibake((**s).to_string())))
                     }
-                    StandardTag::Lyrics(s) => Some(MetadataTag::Lyrics((**s).clone())),
-                    StandardTag::ReplayGainTrackGain(s) => {
-                        Some(MetadataTag::ReplayGainTrackGain((**s).clone()))
+                    StandardTag::Lyrics(s) => {
+                        Some(MetadataTag::Lyrics(repair_mojibake((**s).to_string())))
                     }
-                    StandardTag::ReplayGainTrackPeak(s) => {
-                        Some(MetadataTag::ReplayGainTrackPeak((**s).clone()))
-                    }
-                    StandardTag::ReplayGainAlbumGain(s) => {
-                        Some(MetadataTag::ReplayGainAlbumGain((**s).clone()))
-                    }
-                    StandardTag::ReplayGainAlbumPeak(s) => {
-                        Some(MetadataTag::ReplayGainAlbumPeak((**s).clone()))
-                    }
-                    StandardTag::DiscSubtitle(s) => Some(MetadataTag::DiscSubtitle((**s).clone())),
+                    StandardTag::ReplayGainTrackGain(s) => Some(MetadataTag::ReplayGainTrackGain(
+                        repair_mojibake((**s).to_string()),
+                    )),
+                    StandardTag::ReplayGainTrackPeak(s) => Some(MetadataTag::ReplayGainTrackPeak(
+                        repair_mojibake((**s).to_string()),
+                    )),
+                    StandardTag::ReplayGainAlbumGain(s) => Some(MetadataTag::ReplayGainAlbumGain(
+                        repair_mojibake((**s).to_string()),
+                    )),
+                    StandardTag::ReplayGainAlbumPeak(s) => Some(MetadataTag::ReplayGainAlbumPeak(
+                        repair_mojibake((**s).to_string()),
+                    )),
+                    StandardTag::DiscSubtitle(s) => Some(MetadataTag::DiscSubtitle(
+                        repair_mojibake((**s).to_string()),
+                    )),
                     _ => None,
                 }
             } else {

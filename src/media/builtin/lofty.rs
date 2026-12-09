@@ -13,62 +13,10 @@ use crate::media::{
         ChannelRetrievalError, FrameDurationError, MetadataError, OpenError, PlaybackReadError,
         PlaybackStartError, SeekError, TrackDurationError,
     },
-    metadata::{Metadata, MetadataTag, apply_tag},
+    metadata::{Metadata, MetadataTag, apply_tag, repair_mojibake},
     pipeline::{AudioBlock, DecodeResult},
     traits::{MediaProvider, MediaProviderFeatures, MediaStream},
 };
-
-/// 老 mp3 的标签乱码兜底。
-///
-/// ID3v2.3 之前的文本帧只声明 latin1/UTF-16，很多年以前的华语文件往 latin1 帧里
-/// 直接塞了 GBK 字节，读出来就是「ÎÒÒª±§×ÅÄã」这种全落在 latin1 码位的怪字符。
-/// 这里做保守判断，只有同时满足下面几条才改写，免得把正常的外文标签弄坏：
-/// 1. 整串都能反推回单字节（纯 latin1，或 cp1252 才有的 š/™ 之类）；
-/// 2. 高位字节足够多（至少 3 个），ASCII 为主的串不动；
-/// 3. 按 GB18030 解出来没有非法字节（一旦有替换字符就说明不是这么回事）；
-/// 4. 解出来的结果里汉字占比达到六成，且不含日文假名区字符
-///    （假名说明这段字节落在 GBK 的符号区，解出来是「禣ド睲」这种假中文）。
-fn repair_mojibake(value: String) -> String {
-    let bytes: Vec<u8> = if value.chars().all(|c| (c as u32) <= 0xFF) {
-        value.chars().map(|c| c as u32 as u8).collect()
-    } else {
-        let (encoded, _, had_errors) = encoding_rs::WINDOWS_1252.encode(&value);
-        if had_errors {
-            return value;
-        }
-        encoded.into_owned()
-    };
-
-    if bytes.iter().filter(|byte| **byte >= 0x80).count() < 3 {
-        return value;
-    }
-
-    let (decoded, _, had_errors) = encoding_rs::GB18030.decode(&bytes);
-    // 有非法字节就压根不是一段 GBK 文本
-    if had_errors {
-        return value;
-    }
-    let decoded = decoded.into_owned();
-
-    let total = decoded.chars().count();
-    if total == 0 {
-        return value;
-    }
-    if decoded
-        .chars()
-        .any(|c| ('\u{3040}'..='\u{30FF}').contains(&c))
-    {
-        return value;
-    }
-    let han = decoded
-        .chars()
-        .filter(|c| ('\u{4E00}'..='\u{9FFF}').contains(c))
-        .count();
-    if han < 2 || han * 5 < total * 3 {
-        return value;
-    }
-    decoded
-}
 
 fn item_value_to_string(value: &ItemValue) -> Option<String> {
     let value = match value {
@@ -1081,30 +1029,5 @@ mod tests {
         let tag = tag_with_items(TagType::Id3v2, ItemKey::Label, &["   "]);
         let metadata = applied_metadata(&tag, false);
         assert_eq!(metadata.label, None);
-    }
-
-    #[test]
-    fn repairs_gbk_that_was_read_as_latin1() {
-        // 「天有情天有雨」的 GBK 字节被当成 latin1 展开后的样子
-        let garbled: String = [0xCCu8, 0xEC, 0xD3, 0xD0, 0xC7, 0xE9, 0xCC, 0xEC, 0xD3, 0xD0, 0xD3, 0xEA]
-            .into_iter()
-            .map(|b| b as char)
-            .collect();
-        assert_eq!(super::repair_mojibake(garbled), "天有情天有雨");
-    }
-
-    #[test]
-    fn keeps_plain_ascii_and_chinese() {
-        assert_eq!(super::repair_mojibake("Hello".to_string()), "Hello");
-        assert_eq!(super::repair_mojibake("小幸运".to_string()), "小幸运");
-    }
-
-    #[test]
-    fn keeps_short_accented_latin() {
-        // 一两个重音字母是正常外文标签，不能动
-        assert_eq!(
-            super::repair_mojibake("Café del Mar".to_string()),
-            "Café del Mar"
-        );
     }
 }
