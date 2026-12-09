@@ -209,11 +209,7 @@ impl CoverSource {
         if weight <= 0.0 {
             return rgba(0x8a93a0ff);
         }
-        let (r, g, b) = (
-            r / weight / 255.0,
-            g / weight / 255.0,
-            b / weight / 255.0,
-        );
+        let (r, g, b) = (r / weight / 255.0, g / weight / 255.0, b / weight / 255.0);
         // 灰扑扑的封面取出来的色会很脏，按偏离灰的程度往回拉一把
         let max = r.max(g).max(b);
         let min = r.min(g).min(b);
@@ -246,7 +242,9 @@ impl CoverFrames {
 
     /// 按角度取一帧。角度是连续累加的（会超过 360），先归一化再取整。
     fn frame_for(&self, angle: f32) -> Option<Arc<RenderImage>> {
-        self.frames.get(frame_index(angle, self.frames.len())).cloned()
+        self.frames
+            .get(frame_index(angle, self.frames.len()))
+            .cloned()
     }
 }
 
@@ -478,21 +476,23 @@ impl NowPlaying {
         if self.ticker.is_some() {
             return;
         }
-        self.ticker = Some(cx.spawn(async move |this, cx| loop {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(COVER_TICK_MS))
-                .await;
-            let keep_going = this
-                .update(cx, |this, cx| {
-                    if this.advance(cx) {
-                        cx.notify();
-                    }
-                    this.wants_ticks(cx)
-                })
-                .unwrap_or(false);
-            if !keep_going {
-                this.update(cx, |this, _| this.ticker = None).ok();
-                break;
+        self.ticker = Some(cx.spawn(async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(COVER_TICK_MS))
+                    .await;
+                let keep_going = this
+                    .update(cx, |this, cx| {
+                        if this.advance(cx) {
+                            cx.notify();
+                        }
+                        this.wants_ticks(cx)
+                    })
+                    .unwrap_or(false);
+                if !keep_going {
+                    this.update(cx, |this, _| this.ticker = None).ok();
+                    break;
+                }
             }
         }));
     }
@@ -587,7 +587,8 @@ impl NowPlaying {
                     let mut rows = Vec::with_capacity(range.len());
                     for idx in range {
                         let Some(entry) = list.get(idx) else { continue };
-                        let is_current = current.as_ref().is_some_and(|path| path == &entry.location);
+                        let is_current =
+                            current.as_ref().is_some_and(|path| path == &entry.location);
                         let queue_source = list.clone();
                         // 曲库里的歌大多带自己的内嵌封面（扫描时存进 artwork 表），
                         // 直接按 track id 取比按文件找同目录封面准得多
@@ -707,16 +708,13 @@ impl NowPlaying {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(muted)
-                        .child(if self.playlist.is_some() {
-                            "曲库里还没有歌曲"
-                        } else {
-                            "正在读取曲库…"
-                        }),
-                )
+                .child(div().text_size(px(12.0)).text_color(muted).child(
+                    if self.playlist.is_some() {
+                        "曲库里还没有歌曲"
+                    } else {
+                        "正在读取曲库…"
+                    },
+                ))
                 .into_any_element(),
         };
 
@@ -755,16 +753,13 @@ impl NowPlaying {
                                     .text_color(text)
                                     .child("播放列表"),
                             )
-                            .child(
-                                div()
-                                    .text_size(px(11.0))
-                                    .text_color(muted)
-                                    .child(if total > 0 {
-                                        format!("曲库共 {total} 首")
-                                    } else {
-                                        "从曲库选歌播放".to_string()
-                                    }),
-                            ),
+                            .child(div().text_size(px(11.0)).text_color(muted).child(
+                                if total > 0 {
+                                    format!("曲库共 {total} 首")
+                                } else {
+                                    "从曲库选歌播放".to_string()
+                                },
+                            )),
                     )
                     .child(icon_button(
                         "np-playlist-close",
@@ -794,7 +789,8 @@ impl NowPlaying {
                 .unwrap_or((size(px(1024.0), px(700.0)), false));
             window.resize(restore);
             if was_maximized {
-                window.toggle_fullscreen();
+                // 恢复成普通窗口最大化（只铺到工作区），不是全屏
+                window.zoom_window();
             }
             cx.notify();
             return;
@@ -1032,15 +1028,13 @@ impl Render for NowPlaying {
                     cx.notify();
                 }),
             )
-            .child(
-                icon(mode_now.icon())
-                    .size(px(mode_size * 0.55))
-                    .text_color(if mode_now == PlayMode::RepeatOne {
-                        repeat_one
-                    } else {
-                        text
-                    }),
-            );
+            .child(icon(mode_now.icon()).size(px(mode_size * 0.55)).text_color(
+                if mode_now == PlayMode::RepeatOne {
+                    repeat_one
+                } else {
+                    text
+                },
+            ));
         // 气泡宽、卡片底边到按钮顶边的空隙（尖角高 9，所以尾巴尖离按钮只剩 3）
         const MODE_CARD_W: f32 = 134.0;
         const MODE_GAP: f32 = 12.0;
@@ -1158,12 +1152,7 @@ impl Render for NowPlaying {
                             .flex_col()
                             .gap(px(16.0))
                             .child(meta)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_h(px(0.0))
-                                    .child(self.lyrics.clone()),
-                            ),
+                            .child(div().flex_1().min_h(px(0.0)).child(self.lyrics.clone())),
                     )
                     .into_any_element(),
                 div()
@@ -1219,13 +1208,7 @@ impl Render for NowPlaying {
                                     ),
                             )
                             .child(transport)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .flex()
-                                    .justify_end()
-                                    .child(volume_block),
-                            ),
+                            .child(div().flex_1().flex().justify_end().child(volume_block)),
                     )
                     .child(progress)
                     .into_any_element(),
@@ -1234,7 +1217,9 @@ impl Render for NowPlaying {
 
         // 右侧播放列表的面板宽度：大窗一张窄条，小窗尽量铺满
         let panel_w = if compact {
-            (width * 0.9).clamp(240.0, 360.0).min((width - 24.0).max(200.0))
+            (width * 0.9)
+                .clamp(240.0, 360.0)
+                .min((width - 24.0).max(200.0))
         } else {
             (width * 0.32).clamp(300.0, 380.0)
         };
@@ -1271,7 +1256,8 @@ impl Render for NowPlaying {
         if self.playlist_open && self.playlist_scroll_current {
             if let (Some(list), Some(path)) = (self.playlist.clone(), current_path.as_ref()) {
                 if let Some(idx) = list.iter().position(|entry| &entry.location == path) {
-                    self.playlist_scroll.scroll_to_item(idx, ScrollStrategy::Center);
+                    self.playlist_scroll
+                        .scroll_to_item(idx, ScrollStrategy::Center);
                     self.playlist_scroll_current = false;
                 }
             }
@@ -1917,12 +1903,7 @@ fn mode_menu(
                     repeat_all_pick,
                 )),
         )
-        .child(mode_menu_tail(
-            (card_w - 16.0) * 0.5,
-            16.0,
-            9.0,
-            surface,
-        ))
+        .child(mode_menu_tail((card_w - 16.0) * 0.5, 16.0, 9.0, surface))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2239,7 +2220,13 @@ impl Element for CoverFrame {
     }
 }
 
-fn paint_record(bounds: Bounds<Pixels>, angle: f32, accent: Option<Rgba>, tint: Tint, window: &mut Window) {
+fn paint_record(
+    bounds: Bounds<Pixels>,
+    angle: f32,
+    accent: Option<Rgba>,
+    tint: Tint,
+    window: &mut Window,
+) {
     let ox = bounds.origin.x.as_f32();
     let oy = bounds.origin.y.as_f32();
     let w = bounds.size.width.as_f32();
@@ -2401,13 +2388,13 @@ fn capsule(a: (f32, f32), b: (f32, f32), r: f32, segments: usize) -> Vec<Point<P
     let ang = (b.1 - a.1).atan2(b.0 - a.0);
     let mut pts = Vec::with_capacity(segments * 2 + 2);
     for i in 0..=segments {
-        let t = ang + std::f32::consts::FRAC_PI_2
-            + std::f32::consts::PI * i as f32 / segments as f32;
+        let t =
+            ang + std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * i as f32 / segments as f32;
         pts.push(point(px(a.0 + r * t.cos()), px(a.1 + r * t.sin())));
     }
     for i in 0..=segments {
-        let t = ang - std::f32::consts::FRAC_PI_2
-            + std::f32::consts::PI * i as f32 / segments as f32;
+        let t =
+            ang - std::f32::consts::FRAC_PI_2 + std::f32::consts::PI * i as f32 / segments as f32;
         pts.push(point(px(b.0 + r * t.cos()), px(b.1 + r * t.sin())));
     }
     pts
@@ -2441,7 +2428,11 @@ fn paint_arm(bounds: Bounds<Pixels>, arm: f32, tint: Tint, window: &mut Window) 
             b: halo.b,
             a: halo.a * k,
         };
-        paint(window, circle_fill(pivot_x, pivot_y, base_r * scale, 56), color);
+        paint(
+            window,
+            circle_fill(pivot_x, pivot_y, base_r * scale, 56),
+            color,
+        );
     }
 
     // 顶上的轴承帽：顺臂身往回，帽根一直扎进接头里，帽头露在外面
@@ -2507,7 +2498,11 @@ fn paint_arm(bounds: Bounds<Pixels>, arm: f32, tint: Tint, window: &mut Window) 
             color,
         );
     }
-    paint(window, circle_fill(pivot_x, pivot_y, base_r, 48), tint.arm_joint);
+    paint(
+        window,
+        circle_fill(pivot_x, pivot_y, base_r, 48),
+        tint.arm_joint,
+    );
     paint(
         window,
         circle_stroke(pivot_x, pivot_y, base_r, 48, h * 0.0022),
@@ -2551,7 +2546,8 @@ fn circle_stroke(cx: f32, cy: f32, r: f32, segments: usize, width: f32) -> Optio
     builder.build().ok()
 }
 
-fn polygon(cx: f32, cy: f32, r: f32, segments: usize) -> Vec<Point<Pixels>> {    (0..segments)
+fn polygon(cx: f32, cy: f32, r: f32, segments: usize) -> Vec<Point<Pixels>> {
+    (0..segments)
         .map(|i| {
             let a = i as f32 / segments as f32 * std::f32::consts::TAU;
             point(px(cx + r * a.cos()), px(cy + r * a.sin()))

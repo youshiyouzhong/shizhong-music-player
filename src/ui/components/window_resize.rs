@@ -167,8 +167,7 @@ pub fn handles() -> impl IntoElement {
             });
 
             window.on_mouse_event(|event: &MouseMoveEvent, _phase, window, cx| {
-                let Some(mut active) = cx.try_global::<ResizeState>().and_then(|s| s.active)
-                else {
+                let Some(mut active) = cx.try_global::<ResizeState>().and_then(|s| s.active) else {
                     return;
                 };
 
@@ -239,6 +238,27 @@ fn edge_at(position: Point<Pixels>, window_size: Size<Pixels>) -> Option<ResizeK
     }
 }
 
+/// 最大化的窗口还原成普通大小。
+///
+/// Windows 后端只有 `zoom_window`（最大化），没有反向操作，这里直接给系统发 `SW_RESTORE`。
+pub fn restore_window(window: &Window) {
+    #[cfg(windows)]
+    {
+        if let Some(hwnd) = hwnd_of(window) {
+            use windows::Win32::{
+                Foundation::HWND,
+                UI::WindowsAndMessaging::{SW_RESTORE, ShowWindowAsync},
+            };
+
+            unsafe {
+                let _ = ShowWindowAsync(HWND(hwnd as *mut c_void), SW_RESTORE);
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+}
+
 #[cfg(windows)]
 fn hwnd_of(window: &Window) -> Option<isize> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
@@ -252,10 +272,7 @@ fn hwnd_of(window: &Window) -> Option<isize> {
 
 #[cfg(windows)]
 fn cursor_pos() -> Option<(i32, i32)> {
-    use windows::Win32::{
-        Foundation::POINT,
-        UI::WindowsAndMessaging::GetCursorPos,
-    };
+    use windows::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
 
     let mut point = POINT::default();
     unsafe { GetCursorPos(&mut point).ok()? };

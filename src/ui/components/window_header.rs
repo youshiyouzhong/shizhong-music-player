@@ -2,7 +2,10 @@ use gpui::{prelude::FluentBuilder, *};
 use smallvec::SmallVec;
 
 use crate::ui::{
-    components::icons::{CROSS, MAXIMIZE, MINIMIZE, MINUS, icon},
+    components::{
+        icons::{CROSS, MAXIMIZE, MINIMIZE, MINUS, icon},
+        window_resize,
+    },
     constants::APP_ROUNDING,
     theme::Theme,
 };
@@ -198,16 +201,12 @@ impl RenderOnce for WindowButton {
                     }
                 }
                 WindowButton::Maximize => {
-                    // Windows 上「最大化」就是铺满整块屏幕（含任务栏那条），
-                    // 其它平台还是系统的 zoom，全屏在 mac 上是另一套东西
-                    if cfg!(target_os = "windows") {
-                        if window.is_fullscreen() {
-                            window.toggle_fullscreen();
-                        } else if window.is_maximized() {
-                            window.zoom_window();
-                        } else {
-                            window.toggle_fullscreen();
-                        }
+                    // Windows 上「最大化」就是普通窗口最大化，只铺到工作区，任务栏留着。
+                    // 全屏（F 键、播放页那颗按钮）是另一回事，这里只负责退出全屏。
+                    if window.is_fullscreen() {
+                        window.toggle_fullscreen();
+                    } else if window.is_maximized() {
+                        window_resize::restore_window(window);
                     } else {
                         window.zoom_window();
                     }
