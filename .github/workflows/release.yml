@@ -145,7 +145,11 @@ jobs:
         run: cargo build --verbose --profile release-distro
 
       - name: Bundle
-        run: cargo cntp-bundle --no-open --verbose --profile release-distro
+        run: |
+          # cntp-bundle 只按 crate 名（shizhong）去找 target 目录里的可执行文件，
+          # 而我们的 bin 名是 shizhong-music-player，先补一份同名副本再打包
+          cp target/release-distro/shizhong-music-player target/release-distro/shizhong
+          cargo cntp-bundle --no-open --verbose --profile release-distro
 
       - name: Detect signing secrets
         env:
@@ -263,7 +267,11 @@ jobs:
         run: cargo build --verbose --profile release-distro
 
       - name: Bundle
-        run: cargo cntp-bundle --no-open --verbose --profile release-distro
+        run: |
+          # cntp-bundle 只按 crate 名（shizhong）去找 target 目录里的可执行文件，
+          # 而我们的 bin 名是 shizhong-music-player，先补一份同名副本再打包
+          cp target/release-distro/shizhong-music-player target/release-distro/shizhong
+          cargo cntp-bundle --no-open --verbose --profile release-distro
 
       - name: Make AppImage
         run: |
