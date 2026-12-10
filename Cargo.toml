@@ -84,6 +84,7 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 unicode-segmentation = "1"
 url = "2.5"
+velopack = { version = "1", default-features = false }
 xxhash-rust = { version = "0.8", features = ["xxh3"] }
 zed-reqwest = { version = "0.12.15-zed", default-features = false, optional = true, features = [
     "json",

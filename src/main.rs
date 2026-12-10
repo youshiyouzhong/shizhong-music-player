@@ -58,6 +58,10 @@ static RUNTIME: LazyLock<tokio::runtime::Runtime> = LazyLock::new(|| {
 });
 
 fn main() -> anyhow::Result<()> {
+    // Velopack 安装器的钩子（--veloapp-install / --veloapp-updated / --veloapp-uninstall）
+    // 必须最先执行：钩子跑完会直接结束进程，不会进入下面的初始化流程。
+    velopack::VelopackApp::build().run();
+
     #[cfg(target_os = "windows")]
     windows::init()?;
 
