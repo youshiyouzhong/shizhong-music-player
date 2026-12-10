@@ -81,17 +81,44 @@ impl RenderOnce for WindowHeader {
             .id("titlebar")
             .border_color(theme.border_color)
             .window_control_area(WindowControlArea::Drag)
-            .when(cfg!(not(target_os = "windows")), |this| {
-                this.on_mouse_down(MouseButton::Left, move |ev, window, _| {
-                    if ev.click_count != 2 {
-                        window.start_window_move();
-                    }
-                })
-                .on_click(|ev, window, _| {
-                    if ev.click_count() == 2 {
+            // 拖动兜底：平时由上面的 Drag 区让系统在 WM_NCHITTEST 里回 HTCAPTION，
+            // 这条链要经过 GPUI 的命中测试，窗口从最大化还原、矩形刚变的那几帧对不上，
+            // 标题栏就会拖不动（或者变成在改窗口大小）。这里再挂一条按下的兜底，
+            // 只有系统没把这次按下当成 HTCAPTION 时才会走到，直接走 Win32 的移动循环。
+            .on_mouse_down(MouseButton::Left, move |ev, window, _| {
+                if ev.click_count == 2 {
+                    return;
+                }
+
+                // 四周 6px 是 `window_resize` 的缩放把手。那里按下时缩放已经启动了，
+                // 这里再补一次移动就成了「一边挪窗口一边改大小」，最明显的表现就是
+                // 拖标题栏时窗口自己在变大变小。所以边缘四个方向一律让给缩放。
+                let grab = px(window_resize::GRAB);
+                let size = window.bounds().size;
+                if ev.position.x < grab
+                    || ev.position.y < grab
+                    || ev.position.x > size.width - grab
+                    || ev.position.y > size.height - grab
+                {
+                    return;
+                }
+
+                #[cfg(target_os = "windows")]
+                window_resize::start_window_move(window);
+                #[cfg(not(target_os = "windows"))]
+                window.start_window_move();
+            })
+            .on_click(|ev, window, _| {
+                if ev.click_count() == 2 {
+                    if window.is_maximized() {
+                        #[cfg(target_os = "windows")]
+                        window_resize::restore_window(window);
+                        #[cfg(not(target_os = "windows"))]
+                        let _ = window;
+                    } else {
                         window.zoom_window();
                     }
-                })
+                }
             })
             .map(|div| match decorations {
                 Decorations::Server => div,
@@ -201,12 +228,17 @@ impl RenderOnce for WindowButton {
                     }
                 }
                 WindowButton::Maximize => {
-                    // Windows 上「最大化」就是普通窗口最大化，只铺到工作区，任务栏留着。
-                    // 全屏（F 键、播放页那颗按钮）是另一回事，这里只负责退出全屏。
+                    // 走系统原生最大化 / 还原，和启动时 `main_window_bounds` 的
+                    // `WindowBounds::Maximized` 保持同一套语义。拿无边框全屏模拟最大化会让
+                    // 窗口丢掉 `WS_CAPTION` 等样式，`handle_hit_test_msg` 直接返回 `None`，
+                    // 系统一个 `HTCAPTION` / 缩放热区都不给，标题栏拖不动、边缘也缩不了。
                     if window.is_fullscreen() {
                         window.toggle_fullscreen();
                     } else if window.is_maximized() {
+                        #[cfg(target_os = "windows")]
                         window_resize::restore_window(window);
+                        #[cfg(not(target_os = "windows"))]
+                        window.zoom_window();
                     } else {
                         window.zoom_window();
                     }

@@ -931,8 +931,6 @@ impl Render for NowPlaying {
         let head_h = 30.0_f32;
         // 右上角三颗窗口按钮横向占位：3 颗 30px + 2 条 3px 间距 + 内沿 6px
         const WIN_BUTTONS_RESERVE: f32 = 30.0 * 3.0 + 3.0 * 2.0 + 6.0;
-        // 顶边留给缩放把手的窄条，标题栏拖拽区从这里往下铺
-        const TITLEBAR_INSET: f32 = 8.0;
         let body_pt = (pad_y - head_top).max(0.0);
 
         // 大窗时左边唱片、右边歌词各占一半：先把内容带宽等分成两份，再让唱片机吃满自己那半边
@@ -1403,32 +1401,14 @@ impl Render for NowPlaying {
                             .items_center()
                             .justify_between()
                             .h(px(head_h))
-                            // 左上角收起的细线箭头：无底、无描边，只有一个 V 形
+                            // 左上角箭头的占位：真正能点的那颗挂到 root 最后（见下），
+                            // 这里只留出同样的宽度和边距，让 body 的起始位置保持不变
                             .child(
                                 div()
-                                    .id("now-playing-collapse")
-                                    .flex()
                                     .flex_none()
-                                    .items_center()
-                                    .justify_center()
                                     .w(px(46.0))
                                     .h(px(head_h))
-                                    .ml(px(-16.0))
-                                    .cursor_pointer()
-                                    // 挡住下面那条整幅拖拽区，否则按箭头变成了拖窗口
-                                    .occlude()
-                                    .rounded(px(6.0))
-                                    .hover(|this| this.bg(tint.hover))
-                                    .child(
-                                        icon(CHEVRON_DOWN_THIN)
-                                            .size(px(46.0))
-                                            .flex_none()
-                                            .text_color(muted),
-                                    )
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.visible.write(cx, false);
-                                        cx.notify();
-                                    })),
+                                    .ml(px(-16.0)),
                             )
                             // 右边这条只负责把剩余的横向空间吃掉，让箭头贴在左边；
                             // 真正能拖的是下面铺满整条标题栏的 `now-playing-titlebar`
@@ -1500,13 +1480,56 @@ impl Render for NowPlaying {
                 div()
                     .id("now-playing-titlebar")
                     .absolute()
-                    .top(px(TITLEBAR_INSET))
-                    .left(px(0.0))
+                    .top(px(0.0))
+                    .left(px(window_resize::GRAB))
                     .right(px(WIN_BUTTONS_RESERVE))
-                    .h(px(head_top + head_h - TITLEBAR_INSET))
-                    .window_control_area(WindowControlArea::Drag),
+                    .h(px(head_top + head_h))
+                    // 全屏时窗口没有标题栏可拖，这层 Drag 只会跟左上角的收起箭头
+                    // 抢同一个命中区，干脆不铺
+                    .when(!window.is_fullscreen(), |this| {
+                        this.window_control_area(WindowControlArea::Drag)
+                    }),
             )
             .children(panel)
+            // 左上角收起的细线箭头：无底、无描边，只有一个 V 形。
+            // 必须排在标题栏拖拽区之后 —— 拖拽区是后绘制的，压在箭头上面会把
+            // 按下事件当成拖窗口吞掉，箭头就点不动了
+            .child(
+                div()
+                    .id("now-playing-collapse")
+                    .absolute()
+                    .top(px(head_top))
+                    .left(px(pad_x - 16.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .w(px(46.0))
+                    .h(px(head_h))
+                    .cursor_pointer()
+                    .occlude()
+                    .rounded(px(6.0))
+                    .hover(|this| this.bg(tint.hover))
+                    .child(
+                        icon(CHEVRON_DOWN_THIN)
+                            .size(px(46.0))
+                            .flex_none()
+                            .text_color(muted),
+                    )
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        // 全屏时收起播放页要顺手退出全屏，
+                        // 否则只关掉播放页，会留一个全屏的主界面在那儿。
+                        // gpui 的 toggle_fullscreen 是异步派发的（下一轮事件循环才
+                        // SetWindowPos 重建窗口、改窗口样式），所以先把手里的视图切
+                        // 回主界面，再把退出全屏排到下一帧，别让同一次点击里
+                        // 「重建窗口」和「切换视图」互相打断
+                        let was_fullscreen = window.is_fullscreen();
+                        this.visible.write(cx, false);
+                        cx.notify();
+                        if was_fullscreen {
+                            cx.on_next_frame(window, |_, window, _| window.toggle_fullscreen());
+                        }
+                    })),
+            )
             // 播放页没有 WindowChrome 外框，缩放把手自己挂
             .child(window_resize::handles());
 

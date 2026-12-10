@@ -237,9 +237,11 @@ fn main_window_bounds(cx: &mut App) -> WindowBounds {
 
     if let Some(window_information) = window_information {
         if window_information.maximized {
-            // Windows 的标准最大化只铺到工作区，任务栏那条永远空着；这里用无边框
-            // 全屏把整块屏占满，退出时 GPUI 会自己回到进全屏前的窗口矩形。
-            WindowBounds::Fullscreen(Bounds::centered(None, window_information.size, cx))
+            // 必须用系统原生最大化。`WindowBounds::Fullscreen` 会走无边框全屏，
+            // 那条路径下 `handle_hit_test_msg` 直接返回 `None`，系统一个 NC 区域都不给，
+            // 标题栏拖不动、边缘也缩不了（最小化恢复后同样如此）。
+            // 原生最大化只铺到工作区，任务栏在最上层，这是 Windows 的标准行为。
+            WindowBounds::Maximized(Bounds::centered(None, window_information.size, cx))
         } else {
             WindowBounds::Windowed(Bounds::centered(None, window_information.size, cx))
         }

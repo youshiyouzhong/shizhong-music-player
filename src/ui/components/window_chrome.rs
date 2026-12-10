@@ -48,45 +48,6 @@ impl RenderOnce for WindowChrome {
                 Decorations::Server => div,
                 Decorations::Client { tiling, .. } => div
                     .bg(gpui::transparent_black())
-                    .child(
-                        canvas(
-                            |_bounds, window, _| {
-                                window.insert_hitbox(
-                                    Bounds::new(
-                                        point(px(0.0), px(0.0)),
-                                        window.window_bounds().get_bounds().size,
-                                    ),
-                                    HitboxBehavior::Normal,
-                                )
-                            },
-                            move |_bounds, hitbox, window, _| {
-                                let mouse = window.mouse_position();
-                                let size = window.window_bounds().get_bounds().size;
-                                let Some(edge) = resize_edge(mouse, px(30.0), size, tiling) else {
-                                    return;
-                                };
-                                window.set_cursor_style(
-                                    match edge {
-                                        ResizeEdge::Top | ResizeEdge::Bottom => {
-                                            CursorStyle::ResizeUpDown
-                                        }
-                                        ResizeEdge::Left | ResizeEdge::Right => {
-                                            CursorStyle::ResizeLeftRight
-                                        }
-                                        ResizeEdge::TopLeft | ResizeEdge::BottomRight => {
-                                            CursorStyle::ResizeUpLeftDownRight
-                                        }
-                                        ResizeEdge::TopRight | ResizeEdge::BottomLeft => {
-                                            CursorStyle::ResizeUpRightDownLeft
-                                        }
-                                    },
-                                    &hitbox,
-                                );
-                            },
-                        )
-                        .size_full()
-                        .absolute(),
-                    )
                     .when(!(tiling.top || tiling.right), |div| {
                         div.rounded_tr(rounding)
                     })
@@ -100,15 +61,7 @@ impl RenderOnce for WindowChrome {
                     .when(!tiling.top, |div| div.pt(shadow_size))
                     .when(!tiling.bottom, |div| div.pb(shadow_size))
                     .when(!tiling.left, |div| div.pl(shadow_size))
-                    .when(!tiling.right, |div| div.pr(shadow_size))
-                    .on_mouse_down(MouseButton::Left, move |e, window, cx| {
-                        let size = window.window_bounds().get_bounds().size;
-                        let pos = e.position;
-
-                        if let Some(edge) = resize_edge(pos, shadow_size, size, tiling) {
-                            window_resize::start_edge(edge, pos, window, cx)
-                        };
-                    }),
+                    .when(!tiling.right, |div| div.pr(shadow_size)),
             })
             .size_full()
             .child(window_resize::handles())
@@ -171,27 +124,4 @@ impl RenderOnce for WindowChrome {
 
 pub fn window_chrome(content: impl IntoElement) -> WindowChrome {
     WindowChrome::new(content)
-}
-
-/// 只返回能真正生效的边：右边、下边、右下角。左/上需要同时挪窗口位置，GPUI 没有这个 API。
-fn resize_edge(
-    pos: Point<Pixels>,
-    shadow_size: Pixels,
-    size: Size<Pixels>,
-    tiling: Tiling,
-) -> Option<ResizeEdge> {
-    let grab = shadow_size * 2.;
-    if tiling.bottom || tiling.right {
-        return None;
-    }
-
-    if pos.y > size.height - grab && pos.x > size.width - grab {
-        Some(ResizeEdge::BottomRight)
-    } else if pos.y > size.height - shadow_size {
-        Some(ResizeEdge::Bottom)
-    } else if pos.x > size.width - shadow_size {
-        Some(ResizeEdge::Right)
-    } else {
-        None
-    }
 }
