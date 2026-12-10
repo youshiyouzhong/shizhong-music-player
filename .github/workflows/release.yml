@@ -1,0 +1,297 @@
+name: Release
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+  LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+  LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Windows: Velopack 打包（免 UAC 的用户级安装 + 增量更新元数据）
+  # ---------------------------------------------------------------------------
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Update rust
+        run: rustup update
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Build
+        run: cargo build --verbose --release
+
+      - name: Resolve version
+        shell: pwsh
+        run: |
+          if ("${{ github.event_name }}" -eq "release") {
+            $version = "${{ github.event.release.tag_name }}" -replace '^[vV]', ''
+          } else {
+            $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches.Groups[1].Value
+          }
+          if (-not $version) { throw "cannot resolve version" }
+          "VERSION=$version" >> $env:GITHUB_ENV
+          Write-Host "version = $version"
+
+      - name: Stage payload
+        shell: pwsh
+        run: |
+          $stage = "package/velopack/staging"
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          Copy-Item "target/release/shizhong-music-player.exe" $stage -Force
+          Copy-Item "LICENSE" $stage -Force
+          Get-ChildItem $stage | Select-Object Name, Length
+
+      - name: Install Velopack CLI
+        shell: pwsh
+        run: |
+          dotnet tool install -g vpk
+          "$env:USERPROFILE\.dotnet\tools" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+
+      - name: Pack with Velopack
+        shell: pwsh
+        run: |
+          $vp = "package/velopack"
+          vpk pack `
+            -u ShizhongMusic `
+            -v $env:VERSION `
+            -p "$vp/staging" `
+            -e "shizhong-music-player.exe" `
+            -r win-x64 `
+            --packTitle "始终音乐" `
+            --packAuthors "youshiyouzhong" `
+            -i "res/app-icon.ico" `
+            -o "$vp/Output" `
+            -s "$vp/splash.png" `
+            --splashProgressColor "#12A150" `
+            --instWelcome "$vp/welcome.txt" `
+            --instConclusion "$vp/conclusion.txt" `
+            --instLicense "$vp/license.rtf" `
+            -y
+          if ($LASTEXITCODE -ne 0) { throw "vpk pack failed with exit code $LASTEXITCODE" }
+
+      - name: Verify artifacts
+        shell: pwsh
+        run: |
+          $out = "package/velopack/Output"
+          Get-ChildItem $out | Select-Object Name, Length
+          foreach ($f in @("ShizhongMusic-win-Setup.exe", "ShizhongMusic-win-Portable.zip", "RELEASES", "releases.win.json", "assets.win.json")) {
+            if (-not (Test-Path "$out/$f")) { throw "missing artifact: $f" }
+          }
+          $nupkg = Get-ChildItem "$out/*-full.nupkg" -ErrorAction SilentlyContinue
+          if (-not $nupkg) { throw "missing full nupkg" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-velopack
+          path: package/velopack/Output/*
+
+      - name: Attach Windows assets to release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name }}
+          files: package/velopack/Output/*
+          fail_on_unmatched_files: true
+
+  # ---------------------------------------------------------------------------
+  # macOS: cntp-bundle 生成 .app，签名/公证按 secrets 有无自动跳过
+  # ---------------------------------------------------------------------------
+  macos:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Update rust
+        run: rustup update
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install bundle tools
+        run: |
+          cargo install --git https://github.com/vicr123/contemporary-rs.git cargo-cntp-bundle
+          cargo install --git https://github.com/vicr123/contemporary-rs.git cargo-cntp-deploy
+
+      - name: Resolve version
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            VERSION="${{ github.event.release.tag_name }}"
+            VERSION="${VERSION#v}"
+            VERSION="${VERSION#V}"
+          else
+            VERSION=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          fi
+          [ -n "$VERSION" ] || { echo "cannot resolve version"; exit 1; }
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cargo build --verbose --profile release-distro
+
+      - name: Bundle
+        run: cargo cntp-bundle --no-open --verbose --profile release-distro
+
+      - name: Detect signing secrets
+        env:
+          CERT: ${{ secrets.PROD_MACOS_CERTIFICATE }}
+        run: |
+          if [ -n "$CERT" ]; then echo "HAS_SIGNING=true" >> "$GITHUB_ENV"; else echo "HAS_SIGNING=false" >> "$GITHUB_ENV"; fi
+
+      - name: Codesign app bundle
+        if: env.HAS_SIGNING == 'true'
+        env:
+          MACOS_CERTIFICATE: ${{ secrets.PROD_MACOS_CERTIFICATE }}
+          MACOS_CERTIFICATE_PWD: ${{ secrets.PROD_MACOS_CERTIFICATE_PWD }}
+          MACOS_CERTIFICATE_NAME: ${{ secrets.PROD_MACOS_CERTIFICATE_NAME }}
+          MACOS_CI_KEYCHAIN_PWD: ${{ secrets.PROD_MACOS_CI_KEYCHAIN_PWD }}
+        run: |
+          echo "$MACOS_CERTIFICATE" | base64 --decode > certificate.p12
+          security create-keychain -p "$MACOS_CI_KEYCHAIN_PWD" build.keychain
+          security default-keychain -s build.keychain
+          security unlock-keychain -p "$MACOS_CI_KEYCHAIN_PWD" build.keychain
+          security import certificate.p12 -k build.keychain -P "$MACOS_CERTIFICATE_PWD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$MACOS_CI_KEYCHAIN_PWD" build.keychain
+          APP=$(find target/bundle -maxdepth 4 -name "*.app" -type d | head -n1)
+          /usr/bin/codesign --force -s "$MACOS_CERTIFICATE_NAME" --options runtime "$APP" -v
+
+      - name: Notarize app bundle
+        if: env.HAS_SIGNING == 'true'
+        env:
+          PROD_MACOS_NOTARIZATION_APPLE_ID: ${{ secrets.PROD_MACOS_NOTARIZATION_APPLE_ID }}
+          PROD_MACOS_NOTARIZATION_TEAM_ID: ${{ secrets.PROD_MACOS_NOTARIZATION_TEAM_ID }}
+          PROD_MACOS_NOTARIZATION_PWD: ${{ secrets.PROD_MACOS_NOTARIZATION_PWD }}
+        run: |
+          xcrun notarytool store-credentials "notarytool-profile" \
+            --apple-id "$PROD_MACOS_NOTARIZATION_APPLE_ID" \
+            --team-id "$PROD_MACOS_NOTARIZATION_TEAM_ID" \
+            --password "$PROD_MACOS_NOTARIZATION_PWD"
+          APP=$(find target/bundle -maxdepth 4 -name "*.app" -type d | head -n1)
+          ditto -c -k --keepParent "$APP" notarization.zip
+          xcrun notarytool submit notarization.zip --keychain-profile "notarytool-profile" --wait
+          xcrun stapler staple "$APP"
+
+      - name: Make DMG and ZIP
+        run: |
+          APP=$(find target/bundle -maxdepth 4 -name "*.app" -type d | head -n1)
+          [ -n "$APP" ] || { echo "no .app produced"; exit 1; }
+          cargo cntp-deploy --no-open --verbose \
+            --output-file "ShizhongMusic-${VERSION}-macos-${{ matrix.arch }}.dmg" \
+            --profile release-distro
+          ditto -c -k --keepParent "$APP" "ShizhongMusic-${VERSION}-macos-${{ matrix.arch }}.zip"
+          ls -lh ShizhongMusic-*
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-${{ matrix.arch }}
+          path: |
+            ShizhongMusic-${{ env.VERSION }}-macos-${{ matrix.arch }}.dmg
+            ShizhongMusic-${{ env.VERSION }}-macos-${{ matrix.arch }}.zip
+
+      - name: Attach macOS assets to release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name }}
+          files: |
+            ShizhongMusic-${{ env.VERSION }}-macos-${{ matrix.arch }}.dmg
+            ShizhongMusic-${{ env.VERSION }}-macos-${{ matrix.arch }}.zip
+          fail_on_unmatched_files: true
+
+  # ---------------------------------------------------------------------------
+  # Linux: AppImage（cntp-deploy）+ tar.gz 兜底
+  # ---------------------------------------------------------------------------
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            arch: x86_64
+          - os: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-xcb-dev libpulse-dev desktop-file-utils libfontconfig1-dev \
+            libpipewire-0.3-dev libspa-0.2-dev libssl-dev squashfs-tools
+
+      - name: Update rust
+        run: rustup update
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Install bundle tools
+        run: |
+          cargo install --git https://github.com/vicr123/contemporary-rs.git cargo-cntp-bundle
+          cargo install --git https://github.com/vicr123/contemporary-rs.git cargo-cntp-deploy
+
+      - name: Resolve version
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            VERSION="${{ github.event.release.tag_name }}"
+            VERSION="${VERSION#v}"
+            VERSION="${VERSION#V}"
+          else
+            VERSION=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)
+          fi
+          [ -n "$VERSION" ] || { echo "cannot resolve version"; exit 1; }
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cargo build --verbose --profile release-distro
+
+      - name: Bundle
+        run: cargo cntp-bundle --no-open --verbose --profile release-distro
+
+      - name: Make AppImage
+        run: |
+          cargo cntp-deploy --no-open --verbose \
+            --output-file "ShizhongMusic-${VERSION}-linux-${{ matrix.arch }}.AppImage" \
+            --profile release-distro
+          ls -lh ShizhongMusic-*.AppImage
+
+      - name: Make tarball
+        run: |
+          BUNDLE=$(find target/bundle -maxdepth 4 -type d -name "release-distro" | head -n1)
+          [ -n "$BUNDLE" ] || { echo "no bundle dir"; exit 1; }
+          tar -czf "ShizhongMusic-${VERSION}-linux-${{ matrix.arch }}.tar.gz" -C "$BUNDLE" .
+          ls -lh ShizhongMusic-*.tar.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: |
+            ShizhongMusic-${{ env.VERSION }}-linux-${{ matrix.arch }}.AppImage
+            ShizhongMusic-${{ env.VERSION }}-linux-${{ matrix.arch }}.tar.gz
+
+      - name: Attach Linux assets to release
+        if: github.event_name == 'release'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name }}
+          files: |
+            ShizhongMusic-${{ env.VERSION }}-linux-${{ matrix.arch }}.AppImage
+            ShizhongMusic-${{ env.VERSION }}-linux-${{ matrix.arch }}.tar.gz
+          fail_on_unmatched_files: true
