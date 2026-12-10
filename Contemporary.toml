@@ -6,11 +6,11 @@ blueprint = "false"
 theme_colors = [] # TODO: fix this, this shouldn't be required
 
 [deployment]
-application_name = "Hummingbird"
+application_name = "始终音乐"
 application_generic_name = "t:APPLICATION_GENERIC_NAME"
-application_machine_name = "hummingbird-player"
-organization_name = "mailliw"
-desktop_entry = "org.mailliw.hummingbird"
+application_machine_name = "shizhong-music-player"
+organization_name = "youshiyouzhong"
+desktop_entry = "com.youshiyouzhong.shizhongmusic"
 desktop_entry_categories = ["Audio", "AudioVideo"]
 icon = "res/icon.svg"
 disk_image_background = "res/dmg-background.svg"

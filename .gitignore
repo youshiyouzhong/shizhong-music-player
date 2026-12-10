@@ -20,3 +20,11 @@ Session.vim
 
 # 本地打包产物
 dist/
+
+# Velopack 打包中间目录与产物（体积大，不入库）
+package/velopack/staging/
+package/velopack/Output/
+package/velopack/Output-*/
+
+# Linux 安装包产物
+package/*.deb
