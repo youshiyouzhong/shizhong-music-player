@@ -1,0 +1,75 @@
+name: Republish macOS arm64
+
+# 手工补发入口：只构建 macOS arm64 的 dmg 与 zip，挂到指定 tag 的已有 release。
+# 用于 macOS 任务在排队阶段被平台取消、但其它平台已经发出去的情况。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '目标 tag（例如 v0.4.4）'
+        required: true
+        default: 'v0.4.4'
+
+env:
+  CARGO_TERM_COLOR: always
+  LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+  LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+
+permissions:
+  contents: write
+
+jobs:
+  macos-arm64:
+    runs-on: macos-15
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Update rust
+        run: rustup update
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Install bundle tools
+        run: |
+          cargo install --git https://github.com/vicr123/contemporary-rs.git cargo-cntp-bundle
+          cargo install --git https://github.com/vicr123/contemporary-rs.git cargo-cntp-deploy
+
+      - name: Resolve version
+        run: |
+          VERSION="${{ inputs.tag }}"
+          VERSION="${VERSION#v}"
+          VERSION="${VERSION#V}"
+          [ -n "$VERSION" ] || { echo "cannot resolve version"; exit 1; }
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cargo build --verbose --profile release-distro
+
+      - name: Bundle
+        run: |
+          cp target/release-distro/shizhong-music-player target/release-distro/shizhong
+          cargo cntp-bundle --no-open --verbose --profile release-distro
+
+      - name: Make DMG and ZIP
+        run: |
+          APP=$(find target/bundle -maxdepth 4 -name "*.app" -type d | head -n1)
+          [ -n "$APP" ] || { echo "no .app produced"; exit 1; }
+          cargo cntp-deploy --no-open --verbose \
+            --output-file "ShizhongMusic-${VERSION}-macos-arm64.dmg" \
+            --profile release-distro
+          ditto -c -k --keepParent "$APP" "ShizhongMusic-${VERSION}-macos-arm64.zip"
+          ls -lh ShizhongMusic-*
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          files: |
+            ShizhongMusic-${{ env.VERSION }}-macos-arm64.dmg
+            ShizhongMusic-${{ env.VERSION }}-macos-arm64.zip
+          fail_on_unmatched_files: true
