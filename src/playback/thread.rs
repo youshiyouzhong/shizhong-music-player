@@ -47,7 +47,12 @@ use queue_manager::{
 
 // throttle position broadcasts to prevent excees CPU utilization, especially while the application isn't
 // focused
-const ACTIVE_POSITION_BROADCAST_INTERVAL_MS: u64 = 33;
+//
+// 窗口活跃时原先是 33 ms，也就是每秒三十次进度广播。GPUI 每收到一次就整窗重绘一遍，而这次重绘要把
+// 整个窗口的元素重新布局、重新三角化。在没有 Vulkan 的老核显机器上（Intel HD 3000 这类），
+// 单次整窗重绘就是二三十毫秒，三十次/秒直接把一个核顶满，播放页再叠一层唱片重绘就飙到八成。
+// 播放进度按秒显示，100 ms 一次在进度条上完全看不出抖动，但把重绘次数砍到三分之一。
+const ACTIVE_POSITION_BROADCAST_INTERVAL_MS: u64 = 100;
 const BACKGROUND_POSITION_BROADCAST_INTERVAL_MS: u64 = 250;
 
 /// Consecutive no-progress cycles while playing before the current track is skipped.
