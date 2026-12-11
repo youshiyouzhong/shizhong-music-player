@@ -23,6 +23,10 @@ jobs:
   macos-arm64:
     runs-on: macos-15
     timeout-minutes: 180
+    env:
+      CARGO_BUILD_JOBS: 4
+      CARGO_PROFILE_RELEASE_DISTRO_LTO: thin
+      CARGO_PROFILE_RELEASE_DISTRO_CODEGEN_UNITS: 16
     steps:
       - uses: actions/checkout@v4
         with:
