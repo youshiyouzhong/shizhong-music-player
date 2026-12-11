@@ -2,6 +2,9 @@ name: Republish macOS arm64
 
 # 手工补发入口：只构建 macOS arm64 的 dmg 与 zip，挂到指定 tag 的已有 release。
 # 用于 macOS 任务在排队阶段被平台取消、但其它平台已经发出去的情况。
+# 另外带一份每日定时任务：GitHub 免费计划的 macOS runner 并发只有 1，
+# 白天提交经常 15 分钟内排不到机器就被取消，改到凌晨队列空闲时自动补一次。
+# 已经是补齐状态时会直接跳过，不会重复跑。
 
 on:
   workflow_dispatch:
@@ -10,17 +13,40 @@ on:
         description: '目标 tag（例如 v0.4.4）'
         required: true
         default: 'v0.4.4'
+  schedule:
+    # 每天 18:30 UTC（北京时间 02:30），此时 macOS runner 队列最短
+    - cron: '30 18 * * *'
 
 env:
   CARGO_TERM_COLOR: always
   LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
   LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+  TARGET_TAG: ${{ inputs.tag || 'v0.4.4' }}
 
 permissions:
   contents: write
 
 jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      exists: ${{ steps.c.outputs.exists }}
+    steps:
+      - id: c
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if gh release view "$TARGET_TAG" --json assets -q '.assets[].name' 2>/dev/null | grep -q "macos-arm64"; then
+            echo "已有 macOS arm64 资产，跳过"
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "缺少 macOS arm64 资产，继续构建"
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
   macos-arm64:
+    needs: check
+    if: needs.check.outputs.exists != 'true'
     runs-on: macos-15
     timeout-minutes: 180
     env:
@@ -30,7 +56,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.tag }}
+          ref: ${{ env.TARGET_TAG }}
 
       - name: Update rust
         run: rustup update
@@ -46,7 +72,7 @@ jobs:
 
       - name: Resolve version
         run: |
-          VERSION="${{ inputs.tag }}"
+          VERSION="$TARGET_TAG"
           VERSION="${VERSION#v}"
           VERSION="${VERSION#V}"
           [ -n "$VERSION" ] || { echo "cannot resolve version"; exit 1; }
@@ -70,9 +96,16 @@ jobs:
           ditto -c -k --keepParent "$APP" "ShizhongMusic-${VERSION}-macos-arm64.zip"
           ls -lh ShizhongMusic-*
 
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64
+          path: |
+            ShizhongMusic-${{ env.VERSION }}-macos-arm64.dmg
+            ShizhongMusic-${{ env.VERSION }}-macos-arm64.zip
+
       - uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ inputs.tag }}
+          tag_name: ${{ env.TARGET_TAG }}
           files: |
             ShizhongMusic-${{ env.VERSION }}-macos-arm64.dmg
             ShizhongMusic-${{ env.VERSION }}-macos-arm64.zip
