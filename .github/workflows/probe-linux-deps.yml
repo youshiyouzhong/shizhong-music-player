@@ -14,8 +14,6 @@ jobs:
       CARGO_BUILD_JOBS: 4
     steps:
       - uses: actions/checkout@v4
-        with:
-          ref: refs/tags/v0.4.3
 
       - name: Install dependencies
         run: |
