@@ -1,0 +1,88 @@
+name: Republish Linux aarch64
+
+# 手工补发入口：只构建 aarch64 Linux 的 AppImage 与 tar.gz，挂到指定 tag 的已有 release。
+# 适用于某个平台的 job 挂了、其它平台已发出去的情况，不用整轮重跑。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '目标 tag（例如 v0.4.3）'
+        required: true
+        default: 'v0.4.3'
+
+env:
+  CARGO_TERM_COLOR: always
+  LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
+  LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+
+jobs:
+  linux-aarch64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 150
+    env:
+      CARGO_BUILD_JOBS: 3
+      CARGO_PROFILE_RELEASE_DISTRO_LTO: thin
+      CARGO_PROFILE_RELEASE_DISTRO_CODEGEN_UNITS: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-xcb-dev libpulse-dev desktop-file-utils libfontconfig1-dev \
+            libpipewire-0.3-dev libspa-0.2-dev libssl-dev squashfs-tools
+
+      - name: Update rust
+        run: rustup update
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Install bundle tools
+        run: |
+          cargo install --git https://github.com/vicr123/contemporary-rs.git cargo-cntp-bundle
+          cargo install --git https://github.com/vicr123/contemporary-rs.git cargo-cntp-deploy
+
+      - name: Resolve version
+        run: |
+          VERSION="${{ inputs.tag }}"
+          VERSION="${VERSION#v}"
+          VERSION="${VERSION#V}"
+          [ -n "$VERSION" ] || { echo "cannot resolve version"; exit 1; }
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+
+      - name: Build
+        run: cargo build --verbose --profile release-distro
+
+      - name: Bundle
+        run: |
+          cp target/release-distro/shizhong-music-player target/release-distro/shizhong
+          cargo cntp-bundle --no-open --verbose --profile release-distro
+
+      - name: Make AppImage
+        run: |
+          cargo cntp-deploy --no-open --verbose \
+            --output-file "ShizhongMusic-${VERSION}-linux-aarch64.AppImage" \
+            --profile release-distro
+          ls -lh ShizhongMusic-*.AppImage
+
+      - name: Make tarball
+        run: |
+          BUNDLE=$(find target/bundle -maxdepth 4 -type d -name "release-distro" | head -n1)
+          [ -n "$BUNDLE" ] || { echo "no bundle dir"; exit 1; }
+          tar -czf "ShizhongMusic-${VERSION}-linux-aarch64.tar.gz" -C "$BUNDLE" .
+          ls -lh ShizhongMusic-*.tar.gz
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag }}
+          files: |
+            ShizhongMusic-${{ env.VERSION }}-linux-aarch64.AppImage
+            ShizhongMusic-${{ env.VERSION }}-linux-aarch64.tar.gz
+          fail_on_unmatched_files: true
