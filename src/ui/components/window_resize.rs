@@ -2,21 +2,22 @@
 //!
 //! Windows 后端只在隐藏标题栏时给「上边缘」做了 `WM_NCHITTEST` 命中测试，右边缘 / 下边缘 /
 //! 右下角只剩系统给的 1px，实际根本抓不住。`Window::start_window_resize` 在 Windows 后端里也
-//! 是空实现，所以这里自己实现。
+//! 是空实现，所以这里自己接。
 //!
-//! 右、下、右下可以不动窗口位置，累加位移调 `Window::resize` 就行。
+//! 实现方式是**按下那一刻就把这次拖拽整体交给系统**：`ReleaseCapture` 之后给窗口发一条
+//! `WM_NCLBUTTONDOWN` + `HTLEFT` / `HTRIGHT` / `HTBOTTOM` / `HTBOTTOMLEFT` / `HTBOTTOMRIGHT`，
+//! 由 `DefWindowProc` 进入 Windows 自己的缩放循环。
 //!
-//! 左、上、以及带左/上的三个角必须同时挪动窗口位置，GPUI 没有这个 API，所以直接用
-//! 屏幕坐标算目标矩形，交给 `SetWindowPos`。三条注意：
+//! 为什么不用「自己逐帧 `Window::resize`」那套：鼠标事件只对下一帧有效，得靠画布每帧重新注册
+//! 监听来续命，一旦某一帧没重绘监听就断了；更致命的是拖右边缘时鼠标很快就跑到窗口外面，
+//! 客户端再也收不到 `MouseMove`，窗口就跟不上手，表现出来就是「边缘拖不动」。系统自己的循环
+//! 用 `SetCapture` 抓住鼠标，出窗口也照样跟手，尺寸也严格等于鼠标位移，不会因为叠加逻辑自己
+//! 变大变小。
 //!
-//! * 位置用「按下时的窗口矩形 + 相对按下点的屏幕位移」算，不用每帧 `GetWindowRect`：
-//!   `SetWindowPos` 是投给窗口线程异步生效的，读到的是滞后一帧的矩形，累加会抖。
-//! * `SetWindowPos` 从别的工作线程发，不塞在 UI 线程的鼠标回调里，避免 WM_SIZE 在
-//!   输入分发中途重入。
-//! * 最小尺寸自己 clamp，走 `SetWindowPos` 绕过了系统的 `MINMAXINFO`。
-
-#[cfg(windows)]
-use std::ffi::c_void;
+//! 另一条硬规矩是**顶部标题栏那一条只拖不缩**：标题栏左右两端离窗口边也才几个像素，
+//! 如果把左右边缘的 6px 抓取带一路铺到顶，用户从标题栏靠边的地方按下去会变成改宽度，
+//! 看着就是「拖窗口的时候窗口自己在变形」。所以左右抓取带在标题栏高度内一律不生效，
+//! 顶部 6px 则留给系统 `HTTOP` 和 `window_resize` 的客户端热区。
 
 use gpui::*;
 
@@ -33,95 +34,147 @@ pub enum ResizeKind {
     BottomLeft,
 }
 
-impl ResizeKind {
-    /// 哪些方向需要同时移动窗口原点。
-    fn moves_origin(self) -> bool {
-        matches!(self, Self::Left | Self::BottomLeft)
-    }
-
-    fn cursor(self) -> CursorStyle {
-        match self {
-            Self::Right | Self::Left => CursorStyle::ResizeLeftRight,
-            Self::Bottom => CursorStyle::ResizeUpDown,
-            Self::BottomRight => CursorStyle::ResizeUpLeftDownRight,
-            Self::BottomLeft => CursorStyle::ResizeUpRightDownLeft,
-        }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Active {
-    kind: ResizeKind,
-    /// 上一帧的鼠标位置（窗口内逻辑坐标），给右边 / 下边累加用。
-    last: Point<Pixels>,
-    /// 上一帧的窗口尺寸，给右边 / 下边累加用。
-    size: Size<Pixels>,
-    /// 按下那一刻的窗口物理矩形 `(left, top, right, bottom)`，给带左上的方向用。
-    #[cfg(windows)]
-    rect: (i32, i32, i32, i32),
-    /// 按下那一刻的屏幕光标物理坐标，给带左上的方向用。
-    #[cfg(windows)]
-    cursor: (i32, i32),
-}
-
-#[derive(Default, Clone)]
-struct ResizeState {
-    active: Option<Active>,
-}
-
-impl Global for ResizeState {}
-
-/// 读改写全局状态。`set_global` 是整体替换，直接构造新值会把别的字段一起丢掉。
-fn update(cx: &mut App, f: impl FnOnce(&mut ResizeState)) {
-    let mut state = cx.try_global::<ResizeState>().cloned().unwrap_or_default();
-    f(&mut state);
-    cx.set_global(state);
-}
-
-/// 窗口最小尺寸，和 `WindowOptions::window_min_size` 保持一致。
-const MIN_WIDTH: f32 = 360.0;
-const MIN_HEIGHT: f32 = 420.0;
-
 /// 贴着窗口边缘多宽算缩放把手。
 pub const GRAB: f32 = 6.0;
+
+/// 顶部标题栏区高度。这一段里的左右边缘不当缩放把手，整条都归拖动。
+pub const TITLE_ZONE: f32 = 36.0;
 
 /// 宽度占到屏幕这个比例以上，才认为 `IsZoomed` 反映的是真最大化。
 const MAXIMIZED_WIDTH_RATIO: f32 = 0.8;
 
-pub fn start(kind: ResizeKind, position: Point<Pixels>, window: &mut Window, cx: &mut App) {
-    // 最大化的窗口在 Windows 上改尺寸会被当成「最小化」，直接忽略。
-    // 全屏也要挡：Windows 后端的 `is_maximized()` 是 `!is_fullscreen() && IsZoomed(hwnd)`，
-    // 全屏时它恒为 false，不单独判断的话全屏态下拖边缘照样能改大小。
-    if window.is_fullscreen() || looks_genuinely_maximized(window, cx) {
-        return;
-    }
-
-    #[cfg(windows)]
-    let (rect, cursor) = {
-        let hwnd = hwnd_of(window);
-        let rect = hwnd.and_then(window_rect).unwrap_or_default();
-        let cursor = cursor_pos().unwrap_or_default();
-        (rect, cursor)
-    };
-
-    update(cx, |state| {
-        state.active = Some(Active {
-            kind,
-            last: position,
-            size: window.bounds().size,
-            #[cfg(windows)]
-            rect,
-            #[cfg(windows)]
-            cursor,
-        });
-    });
-    window.refresh();
+/// 贴着窗口左边 / 右边 / 下边的三条缩放热区。
+///
+/// 用三条独立的元素热区，而不是窗口级 `on_mouse_event`：那种监听只对「下一帧」有效，
+/// 每帧渲染时得重新注册一次，页面静止（没有唱片旋转、没有动画）时根本等不到下一帧，
+/// 把手就整体失效了 —— 主界面边缘拖不动就是这么来的。元素热区走的是元素命中，
+/// 只要光标落在上面就必定触发，跟有没有重绘无关。
+///
+/// 三条热区的上下左右都刻意错开，不重叠：
+/// * 左边那条从标题栏下沿铺到底（含左下角，按下时按 y 判角）
+/// * 右边那条同样铺到底（含右下角）
+/// * 下边那条左右各让出 `GRAB`，只负责中间那一段
+///
+/// 顶部不铺：上面 6px 归系统 `HTTOP` 和 `window_resize` 的客户端判定，
+/// 标题栏高度内又整条归拖动，见 `TITLE_ZONE`。
+pub fn handles() -> impl IntoElement {
+    div()
+        .absolute()
+        .top(px(0.0))
+        .left(px(0.0))
+        .size_full()
+        .child(
+            div()
+                .id("resize-left-zone")
+                .absolute()
+                .top(px(TITLE_ZONE))
+                .left(px(0.0))
+                .bottom(px(GRAB))
+                .w(px(GRAB))
+                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    if !can_resize(window, cx) {
+                        return;
+                    }
+                    start_resize(ResizeKind::Left, window);
+                }),
+        )
+        .child(
+            div()
+                .id("resize-right-zone")
+                .absolute()
+                .top(px(TITLE_ZONE))
+                .right(px(0.0))
+                .bottom(px(GRAB))
+                .w(px(GRAB))
+                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    if !can_resize(window, cx) {
+                        return;
+                    }
+                    start_resize(ResizeKind::Right, window);
+                }),
+        )
+        .child(
+            div()
+                .id("resize-bottom-zone")
+                .absolute()
+                .left(px(GRAB))
+                .right(px(GRAB))
+                .bottom(px(0.0))
+                .h(px(GRAB))
+                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    if !can_resize(window, cx) {
+                        return;
+                    }
+                    start_resize(ResizeKind::Bottom, window);
+                }),
+        )
+        // 两个角单独成块，压在三条边上面：角上按下必定是「带角的缩放」，
+        // 不必再从按下坐标反推自己是不是落在角上，少一层可能算错的判断。
+        .child(
+            div()
+                .id("resize-bottom-left-zone")
+                .absolute()
+                .left(px(0.0))
+                .bottom(px(0.0))
+                .w(px(GRAB))
+                .h(px(GRAB))
+                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    if !can_resize(window, cx) {
+                        return;
+                    }
+                    start_resize(ResizeKind::BottomLeft, window);
+                }),
+        )
+        .child(
+            div()
+                .id("resize-bottom-right-zone")
+                .absolute()
+                .right(px(0.0))
+                .bottom(px(0.0))
+                .w(px(GRAB))
+                .h(px(GRAB))
+                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    if !can_resize(window, cx) {
+                        return;
+                    }
+                    start_resize(ResizeKind::BottomRight, window);
+                }),
+        )
 }
 
-fn is_active(cx: &App) -> bool {
-    cx.try_global::<ResizeState>()
-        .map(|state| state.active.is_some())
-        .unwrap_or(false)
+/// 这个窗口现在能不能被缩放。
+fn can_resize(window: &Window, cx: &App) -> bool {
+    !window.is_fullscreen() && !looks_genuinely_maximized(window, cx)
+}
+
+/// 把这次按下交给系统自己的缩放循环。
+fn start_resize(kind: ResizeKind, window: &Window) {
+    #[cfg(windows)]
+    start_system_resize(kind, window);
+    #[cfg(not(windows))]
+    let _ = (kind, window);
+}
+
+/// 鼠标落在这个位置上该拖哪条边 / 哪个角。
+///
+/// 运行时用的是 `handles()` 里三条独立热区，不靠这个函数；这里保留完整的坐标判定，
+/// 一是三条热区按下判角（左下 / 右下）用的是同一套规则，二是单测可以拿它把
+/// 「标题栏两端不算缩放」「顶部让给系统」这些边界钉死。
+#[cfg_attr(not(test), allow(dead_code))]
+fn edge_at(position: Point<Pixels>, window_size: Size<Pixels>) -> Option<ResizeKind> {
+    let grab = px(GRAB);
+    let in_title_zone = position.y < px(TITLE_ZONE);
+    let left = position.x < grab && !in_title_zone;
+    let right = position.x > window_size.width - grab && !in_title_zone;
+    let bottom = position.y > window_size.height - grab;
+    match (left, right, bottom) {
+        (true, _, true) => Some(ResizeKind::BottomLeft),
+        (_, true, true) => Some(ResizeKind::BottomRight),
+        (true, _, _) => Some(ResizeKind::Left),
+        (_, true, _) => Some(ResizeKind::Right),
+        (_, _, true) => Some(ResizeKind::Bottom),
+        _ => None,
+    }
 }
 
 /// 窗口是不是真的最大化。
@@ -145,114 +198,6 @@ fn is_real_maximized(zoomed: bool, width: f32, screen_width: f32) -> bool {
         return false;
     }
     width >= screen_width * MAXIMIZED_WIDTH_RATIO
-}
-
-/// 贴在窗口四边 / 四角的缩放区。
-///
-/// 用窗口级鼠标监听而不是元素 hitbox：页面里任何一层全屏容器都可能挡在把手前面，
-/// 走窗口级监听只按坐标判断，稳得多。
-pub fn handles() -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        |_, _, window, _cx| {
-            let window_size = window.bounds().size;
-            if !window.is_fullscreen()
-                && let Some(kind) = edge_at(window.mouse_position(), window_size)
-            {
-                window.set_window_cursor_style(kind.cursor());
-            }
-
-            // 这些监听只对「下一帧」有效，渲染完就被 `WindowFrameState::clear` 清掉。
-            // 所以必须每帧重新注册，不能按窗口去重 —— 之前为了防重复加过一次去重，
-            // 结果第一帧之后监听全没了，边缘缩放整体失效。
-            window.on_mouse_event(|event: &MouseDownEvent, _phase, window, cx| {
-                if event.button != MouseButton::Left {
-                    return;
-                }
-                let window_size = window.bounds().size;
-                if let Some(kind) = edge_at(event.position, window_size) {
-                    start(kind, event.position, window, cx);
-                }
-            });
-
-            window.on_mouse_event(|event: &MouseMoveEvent, _phase, window, cx| {
-                let Some(mut active) = cx.try_global::<ResizeState>().and_then(|s| s.active) else {
-                    return;
-                };
-
-                // 缩放必须左键一直按着。系统自己进移动 / 缩放循环时、窗口被最小化再恢复时，
-                // 这里都可能漏掉 MouseUp，`active` 就残留下来了，之后随便动一下鼠标窗口
-                // 就跟着改大小。鼠标已经不按了，这次缩放直接作废。
-                if event.pressed_button != Some(MouseButton::Left) {
-                    update(cx, |state| state.active = None);
-                    window.refresh();
-                    return;
-                }
-
-                if active.kind.moves_origin() {
-                    #[cfg(windows)]
-                    move_origin_resize(&mut active, window);
-                    #[cfg(not(windows))]
-                    let _ = &mut active;
-                } else {
-                    let dx = event.position.x.as_f32() - active.last.x.as_f32();
-                    let dy = event.position.y.as_f32() - active.last.y.as_f32();
-                    if dx.abs() < 0.5 && dy.abs() < 0.5 {
-                        return;
-                    }
-
-                    let mut width = active.size.width.as_f32();
-                    let mut height = active.size.height.as_f32();
-                    if matches!(active.kind, ResizeKind::Right | ResizeKind::BottomRight) {
-                        width += dx;
-                    }
-                    if matches!(active.kind, ResizeKind::Bottom | ResizeKind::BottomRight) {
-                        height += dy;
-                    }
-
-                    let next = size(px(width.max(MIN_WIDTH)), px(height.max(MIN_HEIGHT)));
-                    window.resize(next);
-
-                    active.last = event.position;
-                    active.size = next;
-                }
-
-                update(cx, |state| state.active = Some(active));
-            });
-
-            window.on_mouse_event(|_: &MouseUpEvent, _phase, window, cx| {
-                if is_active(cx) {
-                    update(cx, |state| state.active = None);
-                    window.refresh();
-                }
-            });
-        },
-    )
-    .absolute()
-    .top(px(0.0))
-    .left(px(0.0))
-    .size_full()
-}
-
-/// 鼠标落在这个位置上该拖哪条边 / 哪个角。
-///
-/// 顶部这条故意不返回：Windows 后端在 `WM_NCHITTEST` 里已经按系统边框厚度
-/// （`frame_y`，通常 4~8px）回了 `HTTOP` / `HTTOPLEFT` / `HTTOPRIGHT`，自己再抢一遍
-/// 只会跟自绘标题栏的拖动区重叠 —— 抓标题栏上部就变成在改高度，也就是「拖窗口时
-/// 窗口大小也跟着变」。左边、右边、下边系统只留了 1px，必须自己接。
-fn edge_at(position: Point<Pixels>, window_size: Size<Pixels>) -> Option<ResizeKind> {
-    let grab = px(GRAB);
-    let left = position.x < grab;
-    let right = position.x > window_size.width - grab;
-    let bottom = position.y > window_size.height - grab;
-    match (left, right, bottom) {
-        (true, _, true) => Some(ResizeKind::BottomLeft),
-        (_, true, true) => Some(ResizeKind::BottomRight),
-        (true, _, _) => Some(ResizeKind::Left),
-        (_, true, _) => Some(ResizeKind::Right),
-        (_, _, true) => Some(ResizeKind::Bottom),
-        _ => None,
-    }
 }
 
 /// 最大化的窗口还原成普通大小。
@@ -290,25 +235,71 @@ pub fn restore_window(window: &mut Window) {
 /// 由系统进入自己的移动循环，跟窗口当前是最大化还是还原无关。
 #[cfg(windows)]
 pub fn start_window_move(window: &Window) {
+    use windows::Win32::UI::WindowsAndMessaging::HTCAPTION;
+
+    send_nc_button(window, HTCAPTION);
+}
+
+/// 自己发起边缘缩放，交给系统自己的缩放循环。
+#[cfg(windows)]
+fn start_system_resize(kind: ResizeKind, window: &Window) {
+    send_nc_button(window, kind.native_code());
+}
+
+#[cfg(windows)]
+fn send_nc_button(window: &Window, code: u32) {
     use windows::Win32::{
-        Foundation::{HWND, LPARAM, WPARAM},
+        Foundation::{HWND, LPARAM, POINT, WPARAM},
         UI::{
             Input::KeyboardAndMouse::ReleaseCapture,
-            WindowsAndMessaging::{HTCAPTION, SendMessageW, WM_NCLBUTTONDOWN},
+            WindowsAndMessaging::{GetCursorPos, PostMessageW, WM_NCLBUTTONDOWN},
         },
     };
 
     let Some(hwnd) = hwnd_of(window) else {
         return;
     };
+
+    // 一定要带真实的光标屏幕坐标：`DefWindowProc` 拿它当这次拖拽的起点，
+    // 传 0 等于告诉系统「鼠标在 (0,0) 按下」，带角的缩放会算错方向。
+    let mut point = POINT::default();
     unsafe {
+        let _ = GetCursorPos(&mut point);
+    }
+    let lparam = ((point.y as isize) << 16) | ((point.x as isize) & 0xFFFF);
+
+    unsafe {
+        // 系统只认「鼠标已按下 + 非客户区」这一对状态，先把自己这边的捕获放掉。
         let _ = ReleaseCapture();
-        SendMessageW(
-            HWND(hwnd as *mut c_void),
+        // 这里必须用 `PostMessage` 而不是 `SendMessage`：我们此刻正在 GPUI 的
+        // `WM_LBUTTONDOWN` 处理栈里，同步发出去的话，系统的移动 / 缩放循环会在
+        // 我们返回之前跑起来，返回后 GPUI 再 `SetCapture` 一下就把捕获抢回去，
+        // 系统循环当场失效 —— 表现时好时坏，同一个位置有时能拖有时拖不动。
+        // 投递到消息队列里排队，等这次按下分发彻底结束、系统再接管就稳了。
+        let _ = PostMessageW(
+            Some(HWND(hwnd as *mut c_void)),
             WM_NCLBUTTONDOWN,
-            Some(WPARAM(HTCAPTION as usize)),
-            Some(LPARAM(0)),
+            WPARAM(code as usize),
+            LPARAM(lparam),
         );
+    }
+}
+
+#[cfg(windows)]
+impl ResizeKind {
+    /// 对应的非客户区命中码，直接喂给 `WM_NCLBUTTONDOWN`。
+    fn native_code(self) -> u32 {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT, HTRIGHT,
+        };
+
+        match self {
+            Self::Right => HTRIGHT,
+            Self::Bottom => HTBOTTOM,
+            Self::BottomRight => HTBOTTOMRIGHT,
+            Self::Left => HTLEFT,
+            Self::BottomLeft => HTBOTTOMLEFT,
+        }
     }
 }
 
@@ -324,126 +315,7 @@ fn hwnd_of(window: &Window) -> Option<isize> {
 }
 
 #[cfg(windows)]
-fn cursor_pos() -> Option<(i32, i32)> {
-    use windows::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
-
-    let mut point = POINT::default();
-    unsafe { GetCursorPos(&mut point).ok()? };
-    Some((point.x, point.y))
-}
-
-#[cfg(windows)]
-fn window_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
-    use windows::Win32::{
-        Foundation::{HWND, RECT},
-        UI::WindowsAndMessaging::GetWindowRect,
-    };
-
-    let mut rect = RECT::default();
-    unsafe { GetWindowRect(HWND(hwnd as *mut c_void), &mut rect).ok()? };
-    Some((rect.left, rect.top, rect.right, rect.bottom))
-}
-
-/// 算好新矩形后丢给缩放线程。同一次拖动里排在队尾的旧目标会被丢掉，只应用最新的那个，
-/// 不然拖快了窗口会追不上鼠标。
-#[cfg(windows)]
-fn apply_rect(hwnd: isize, rect: (i32, i32, i32, i32)) {
-    use std::sync::{OnceLock, mpsc};
-    use windows::Win32::{
-        Foundation::HWND,
-        UI::WindowsAndMessaging::{SWP_NOACTIVATE, SWP_NOZORDER, SetWindowPos},
-    };
-
-    static SINK: OnceLock<mpsc::Sender<(isize, i32, i32, i32, i32)>> = OnceLock::new();
-    let sink = SINK.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<(isize, i32, i32, i32, i32)>();
-        std::thread::Builder::new()
-            .name("hummingbird-window-resize".to_string())
-            .spawn(move || {
-                while let Ok(mut cmd) = rx.recv() {
-                    while let Ok(newer) = rx.try_recv() {
-                        cmd = newer;
-                    }
-                    let (hwnd, left, top, right, bottom) = cmd;
-                    unsafe {
-                        SetWindowPos(
-                            HWND(hwnd as *mut c_void),
-                            None,
-                            left,
-                            top,
-                            right - left,
-                            bottom - top,
-                            SWP_NOZORDER | SWP_NOACTIVATE,
-                        )
-                        .ok();
-                    }
-                }
-            })
-            .expect("spawn window resize thread");
-        tx
-    });
-
-    let (left, top, right, bottom) = rect;
-    let _ = sink.send((hwnd, left, top, right, bottom));
-}
-
-#[cfg(windows)]
-fn move_origin_resize(active: &mut Active, window: &Window) {
-    let Some(hwnd) = hwnd_of(window) else {
-        return;
-    };
-    let Some((cursor_x, cursor_y)) = cursor_pos() else {
-        return;
-    };
-
-    // 相对「按下那一刻」的总位移，不能改成逐帧增量：`resized_rect` 始终拿按下时的
-    // 原始矩形去算，如果这里把 `cursor` 更新成当前位置，下一次算的就只剩单步位移，
-    // 窗口只会动第一步，然后钉在原地（实测左边缘拖 140px 只移动了 11px）。
-    let dx = cursor_x - active.cursor.0;
-    let dy = cursor_y - active.cursor.1;
-    if dx == 0 && dy == 0 {
-        return;
-    }
-
-    let scale = window.scale_factor();
-    let min_w = (MIN_WIDTH * scale).round() as i32;
-    let min_h = (MIN_HEIGHT * scale).round() as i32;
-
-    let next = resized_rect(active.kind, active.rect, dx, dy, min_w, min_h);
-
-    // 位置 / 尺寸都没变（比如已经顶到最小尺寸还在继续拖），不往线程里塞无效帧
-    if next != active.rect {
-        apply_rect(hwnd, next);
-    }
-}
-
-/// 按鼠标位移算新窗口矩形，并把最小尺寸夹住。
-///
-/// 抽成纯函数是为了能单测：真落地只有 `SetWindowPos` 那一步，
-/// 而夹最小尺寸的边界最容易写错（拖过头时光移动不变形，看着像卡住）。
-#[cfg(windows)]
-fn resized_rect(
-    kind: ResizeKind,
-    rect: (i32, i32, i32, i32),
-    dx: i32,
-    dy: i32,
-    min_w: i32,
-    min_h: i32,
-) -> (i32, i32, i32, i32) {
-    let (mut left, top, mut right, mut bottom) = rect;
-
-    if matches!(kind, ResizeKind::Left | ResizeKind::BottomLeft) {
-        left = (left + dx).min(right - min_w);
-    }
-    if matches!(kind, ResizeKind::Right) {
-        right = (right + dx).max(left + min_w);
-    }
-    if matches!(kind, ResizeKind::BottomLeft) {
-        bottom = (bottom + dy).max(top + min_h);
-    }
-
-    (left, top, right, bottom)
-}
+use std::ffi::c_void;
 
 #[cfg(test)]
 mod tests {
@@ -453,9 +325,6 @@ mod tests {
     use gpui::{point, px, size};
 
     use super::{ResizeKind, edge_at, is_real_maximized};
-
-    #[cfg(windows)]
-    use super::resized_rect;
 
     fn probe(x: f32, y: f32) -> Option<ResizeKind> {
         edge_at(point(px(x), px(y)), size(px(800.0), px(600.0)))
@@ -479,8 +348,20 @@ mod tests {
         // 顶部交给系统 `WM_NCHITTEST` 的 `HTTOP`，自己再接会和标题栏拖动区重叠
         assert_eq!(probe(400.0, 1.0), None);
         // 左上 / 右上只剩左边、右边这一维
-        assert_eq!(probe(1.0, 1.0), Some(ResizeKind::Left));
-        assert_eq!(probe(799.0, 1.0), Some(ResizeKind::Right));
+        assert_eq!(probe(1.0, 1.0), None);
+        assert_eq!(probe(799.0, 1.0), None);
+    }
+
+    #[test]
+    fn title_bar_ends_are_drag_not_resize() {
+        // 标题栏高度内，贴着左右两端也是拖动区：这里按下去应该是挪窗口，
+        // 不能变成改宽度，否则「拖标题栏」看起来像窗口在自己变形
+        assert_eq!(probe(1.0, 20.0), None);
+        assert_eq!(probe(799.0, 20.0), None);
+        assert_eq!(probe(1.0, 35.0), None);
+        // 刚过标题栏下沿，左右抓取带立刻恢复
+        assert_eq!(probe(1.0, 37.0), Some(ResizeKind::Left));
+        assert_eq!(probe(799.0, 37.0), Some(ResizeKind::Right));
     }
 
     #[test]
@@ -506,45 +387,22 @@ mod tests {
         assert!(!is_real_maximized(true, 800.0, 0.0));
     }
 
-    #[cfg(windows)]
     #[test]
-    fn resizing_left_moves_the_origin() {
-        let rect = (100, 100, 900, 700);
-        // 左边往右拖 20：只动左边，右边界不动
-        assert_eq!(
-            resized_rect(ResizeKind::Left, rect, 20, 0, 360, 420),
-            (120, 100, 900, 700)
-        );
-    }
+    fn minimum_size_window_still_has_handles() {
+        // 迷你页 360×560 正好是最小尺寸，四条边都得能抓
+        let mini = size(px(360.0), px(560.0));
 
-    #[cfg(windows)]
-    #[test]
-    fn resizing_right_edges_keeps_the_origin() {
-        let rect = (100, 100, 900, 700);
         assert_eq!(
-            resized_rect(ResizeKind::Right, rect, 40, 0, 360, 420),
-            (100, 100, 940, 700)
+            edge_at(point(px(1.0), px(300.0)), mini),
+            Some(ResizeKind::Left)
         );
-        // 左下角：左边和下边一起动
         assert_eq!(
-            resized_rect(ResizeKind::BottomLeft, rect, 40, 30, 360, 420),
-            (140, 100, 900, 730)
+            edge_at(point(px(359.0), px(300.0)), mini),
+            Some(ResizeKind::Right)
         );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn minimum_size_clamps_instead_of_flipping() {
-        // 800×600 的窗口往右拖 -700：宽度只能到 360，左边不动
-        let rect = (100, 100, 900, 700);
         assert_eq!(
-            resized_rect(ResizeKind::Left, rect, 700, 0, 360, 420),
-            (540, 100, 900, 700)
-        );
-        // 再往右多拖，宽度不再变、左边也不再动
-        assert_eq!(
-            resized_rect(ResizeKind::Left, rect, 900, 0, 360, 420),
-            (540, 100, 900, 700)
+            edge_at(point(px(180.0), px(559.0)), mini),
+            Some(ResizeKind::Bottom)
         );
     }
 }

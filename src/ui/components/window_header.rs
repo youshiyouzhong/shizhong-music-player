@@ -90,16 +90,12 @@ impl RenderOnce for WindowHeader {
                     return;
                 }
 
-                // 四周 6px 是 `window_resize` 的缩放把手。那里按下时缩放已经启动了，
-                // 这里再补一次移动就成了「一边挪窗口一边改大小」，最明显的表现就是
-                // 拖标题栏时窗口自己在变大变小。所以边缘四个方向一律让给缩放。
+                // 最上面那 6px 是系统 / `window_resize` 的缩放把手，那里按下让给缩放。
+                // 左右两端不排除了：标题栏高度内左右抓取带本来就不生效（见
+                // `window_resize::edge_at` 的 `TITLE_ZONE`），从标题栏靠边的位置按下
+                // 就该是拖窗口，之前在这里也排除左右，结果就是「拖标题栏变成改宽度」。
                 let grab = px(window_resize::GRAB);
-                let size = window.bounds().size;
-                if ev.position.x < grab
-                    || ev.position.y < grab
-                    || ev.position.x > size.width - grab
-                    || ev.position.y > size.height - grab
-                {
+                if ev.position.y < grab {
                     return;
                 }
 

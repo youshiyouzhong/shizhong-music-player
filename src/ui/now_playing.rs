@@ -792,6 +792,8 @@ impl NowPlaying {
                 // 恢复成普通窗口最大化（只铺到工作区），不是全屏
                 window.zoom_window();
             }
+            // `resize` 只改窗口不改画面，必须主动要一帧按新宽度重排
+            window.refresh();
             cx.notify();
             return;
         }
@@ -826,6 +828,7 @@ impl NowPlaying {
         } else {
             window.resize(target);
         }
+        window.refresh();
         cx.notify();
     }
 }
@@ -925,6 +928,22 @@ impl Render for NowPlaying {
         let width = viewport.width.as_f32();
         let height = viewport.height.as_f32();
         let compact = width < COMPACT_THRESHOLD;
+
+        // 排布用的尺寸直接写进标题，方便外部核对「窗口多大 / 按多大排」是否一致
+        if std::env::var_os("HUMMINGBIRD_DEBUG_SIZE").is_some() {
+            static FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let n = FRAMES.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            let vp = window.viewport_size();
+            window.set_window_title(&format!(
+                "b{}x{} v{}x{} c{} f{}",
+                width as i32,
+                height as i32,
+                vp.width.as_f32() as i32,
+                vp.height.as_f32() as i32,
+                compact,
+                n
+            ));
+        }
 
         let pad_x = if compact {
             (width * 0.05).clamp(14.0, 24.0)
@@ -1477,46 +1496,46 @@ impl Render for NowPlaying {
                         }),
                     )),
             )
-            // 整条标题栏的拖拽区：从顶边下沿 8px 铺到标题栏底边（head_top + head_h）。
-            // 顶上这 8px 故意留空，让给缩放把手：系统自己在最上面约 4px 回 HTTOP，
+            // 整条标题栏的拖拽区：从顶边下沿 `head_top` 铺到标题栏底边。
+            // 顶上这 6px 故意留空，让给缩放把手：系统自己在最上面约 4px 回 HTTOP，
             // 剩下的由 `window_resize` 用客户端热区接住。要是从 0 铺满，
             // 顶部整条都会变成 HTCAPTION，上边和左上角就永远只能拖、不能缩。
             // 左边靠箭头自己的 occlude 让位，右边按「三颗 30px 按钮 + 两条 3px 间距 +
             // 内沿 6px」切掉 102px，别把窗口按钮的点击抢走。
+            //
+            // 这里**不再**按 `is_fullscreen()` 决定是否注册。全屏切换是异步的：从全屏
+            // 退出来那一小段时间里 `Window::is_fullscreen()` 可能还是 true，整条拖拽区
+            // 就不注册，表现就是「全屏缩小之后标题栏拖不动」。全屏时平台层的
+            // `WM_NCHITTEST` 本来就直接返回 None，不会给出 HTCAPTION，所以无条件注册
+            // 是安全的，只要在处理函数里判一次全屏就够了。
             .child(
                 div()
                     .id("now-playing-titlebar")
                     .absolute()
-                    .top(px(0.0))
+                    .top(px(head_top))
                     .left(px(window_resize::GRAB))
                     .right(px(WIN_BUTTONS_RESERVE))
-                    .h(px(head_top + head_h))
-                    // 全屏时窗口没有标题栏可拖，这层 Drag 只会跟左上角的收起箭头
-                    // 抢同一个命中区，干脆不铺
-                    .when(!window.is_fullscreen(), |this| {
-                        this.window_control_area(WindowControlArea::Drag)
-                            // 兜底：`WindowControlArea::Drag` 要经过 GPUI 的命中测试，
-                            // 窗口刚还原、尺寸刚变的那几帧里矩形容易对不上，标题栏就拖不动。
-                            // 这里在按下时再走一遍经典 Win32 移动循环，系统正常回 HTCAPTION
-                            // 时这次按下根本到不了元素，不会重复触发。
-                            .on_mouse_down(MouseButton::Left, move |ev, window, _| {
-                                if ev.click_count == 2 {
-                                    return;
-                                }
-                                let grab = px(window_resize::GRAB);
-                                let size = window.bounds().size;
-                                if ev.position.x < grab
-                                    || ev.position.y < grab
-                                    || ev.position.x > size.width - grab
-                                    || ev.position.y > size.height - grab
-                                {
-                                    return;
-                                }
-                                #[cfg(target_os = "windows")]
-                                window_resize::start_window_move(window);
-                                #[cfg(not(target_os = "windows"))]
-                                window.start_window_move();
-                            })
+                    .h(px(head_h))
+                    .window_control_area(WindowControlArea::Drag)
+                    // 兜底：`WindowControlArea::Drag` 要经过 GPUI 的命中测试，
+                    // 窗口刚还原、尺寸刚变的那几帧里矩形容易对不上，标题栏就拖不动。
+                    // 这里在按下时再走一遍经典 Win32 移动循环，系统正常回 HTCAPTION
+                    // 时这次按下根本到不了元素，不会重复触发。
+                    .on_mouse_down(MouseButton::Left, move |ev, window, _| {
+                        if ev.click_count == 2 {
+                            return;
+                        }
+                        if window.is_fullscreen() {
+                            return;
+                        }
+                        let grab = px(window_resize::GRAB);
+                        if ev.position.x < grab || ev.position.y < grab {
+                            return;
+                        }
+                        #[cfg(target_os = "windows")]
+                        window_resize::start_window_move(window);
+                        #[cfg(not(target_os = "windows"))]
+                        window.start_window_move();
                     }),
             )
             .children(panel)
@@ -1528,11 +1547,11 @@ impl Render for NowPlaying {
                     .id("now-playing-collapse")
                     .absolute()
                     .top(px(head_top))
-                    .left(px(pad_x - 16.0))
+                    .left(px(pad_x - 16.0 + 8.0))
                     .flex()
                     .items_center()
                     .justify_center()
-                    .w(px(46.0))
+                    .w(px(30.0))
                     .h(px(head_h))
                     .cursor_pointer()
                     .occlude()
@@ -1540,7 +1559,7 @@ impl Render for NowPlaying {
                     .hover(|this| this.bg(tint.hover))
                     .child(
                         icon(CHEVRON_DOWN_THIN)
-                            .size(px(46.0))
+                            .size(px(30.0))
                             .flex_none()
                             .text_color(muted),
                     )
