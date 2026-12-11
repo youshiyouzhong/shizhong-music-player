@@ -1,0 +1,55 @@
+name: Linux deps probe
+
+# 临时探测工作流：编出 Linux 二进制，打印它真正依赖的动态库，
+# 用来给 deb/rpm 的依赖字段定稿。跑完即删。
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/v0.4.3
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libasound2-dev pkg-config libxkbcommon-dev libxkbcommon-x11-dev \
+            libx11-xcb-dev libpulse-dev desktop-file-utils libfontconfig1-dev \
+            libpipewire-0.3-dev libspa-0.2-dev libssl-dev squashfs-tools \
+            dpkg-dev binutils
+
+      - name: Update rust
+        run: rustup update
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
+
+      - name: Build
+        run: cargo build --profile release-distro
+
+      - name: Show NEEDED entries
+        run: |
+          echo "=== objdump NEEDED ==="
+          objdump -p target/release-distro/shizhong-music-player | grep NEEDED | awk '{print $2}' | sort -u
+
+      - name: Show ldd
+        run: |
+          echo "=== ldd ==="
+          ldd target/release-distro/shizhong-music-player | sort -u
+
+      - name: Show dpkg-shlibdeps
+        run: |
+          echo "=== dpkg-shlibdeps ==="
+          mkdir -p /tmp/debtest/debian
+          printf 'Source: shizhong\n\nPackage: shizhong\nArchitecture: any\n' > /tmp/debtest/debian/control
+          cd /tmp/debtest
+          dpkg-shlibdeps -O "$GITHUB_WORKSPACE/target/release-distro/shizhong-music-player" || echo "(shlibdeps failed)"
