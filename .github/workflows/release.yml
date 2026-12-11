@@ -304,12 +304,45 @@ jobs:
           tar -czf "ShizhongMusic-${VERSION}-linux-${{ matrix.arch }}.tar.gz" -C "$BUNDLE" .
           ls -lh ShizhongMusic-*.tar.gz
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+          cache: false
+
+      - name: Install nfpm
+        run: |
+          go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Make deb and rpm
+        run: |
+          mkdir -p dist
+          cp target/release-distro/shizhong-music-player dist/
+          case "${{ matrix.arch }}" in
+            x86_64) DEB_ARCH=amd64 ;;
+            aarch64) DEB_ARCH=arm64 ;;
+            *) echo "unknown arch"; exit 1 ;;
+          esac
+          sed -e "s/__ARCH__/$DEB_ARCH/g" -e "s/__VERSION__/$VERSION/g" \
+            package/linux/nfpm-deb.yaml > nfpm-deb.yaml
+          sed -e "s/__ARCH__/$DEB_ARCH/g" -e "s/__VERSION__/$VERSION/g" \
+            package/linux/nfpm-rpm.yaml > nfpm-rpm.yaml
+          nfpm package -f nfpm-deb.yaml -p deb \
+            -t "ShizhongMusic-${VERSION}-linux-${{ matrix.arch }}.deb"
+          nfpm package -f nfpm-rpm.yaml -p rpm \
+            -t "ShizhongMusic-${VERSION}-linux-${{ matrix.arch }}.rpm"
+          ls -lh ShizhongMusic-*.deb ShizhongMusic-*.rpm
+          echo "=== deb 元数据 ==="
+          dpkg-deb -I "ShizhongMusic-${VERSION}-linux-${{ matrix.arch }}.deb"
+
       - uses: actions/upload-artifact@v4
         with:
           name: linux-${{ matrix.arch }}
           path: |
             ShizhongMusic-${{ env.VERSION }}-linux-${{ matrix.arch }}.AppImage
             ShizhongMusic-${{ env.VERSION }}-linux-${{ matrix.arch }}.tar.gz
+            ShizhongMusic-${{ env.VERSION }}-linux-${{ matrix.arch }}.deb
+            ShizhongMusic-${{ env.VERSION }}-linux-${{ matrix.arch }}.rpm
 
       - name: Attach Linux assets to release
         if: github.event_name == 'release'
@@ -319,4 +352,6 @@ jobs:
           files: |
             ShizhongMusic-${{ env.VERSION }}-linux-${{ matrix.arch }}.AppImage
             ShizhongMusic-${{ env.VERSION }}-linux-${{ matrix.arch }}.tar.gz
+            ShizhongMusic-${{ env.VERSION }}-linux-${{ matrix.arch }}.deb
+            ShizhongMusic-${{ env.VERSION }}-linux-${{ matrix.arch }}.rpm
           fail_on_unmatched_files: true

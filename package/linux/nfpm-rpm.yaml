@@ -1,0 +1,51 @@
+name: shizhong-music-player
+arch: __ARCH__
+platform: linux
+version: __VERSION__
+section: sound
+priority: optional
+maintainer: wangxianfeng <wang-xianfeng@qq.com>
+vendor: wangxianfeng
+homepage: https://github.com/youshiyouzhong/shizhong-music-player
+license: Apache-2.0
+description: |
+  始终音乐，一款原生桌面音乐播放器。
+  基于 GPUI 自绘界面，支持 mp3、flac、ogg、wav、m4a 等常见格式，
+  带全屏唱片机播放页与歌词跟随。
+# 只写名字最稳的几项，其余放进 recommends。
+# Fedora 的包名和 Ubuntu 差异大（wayland 被拆成 wayland-libs-client 等），
+# 硬依赖写错会让 dnf 直接报 nothing provides 装不上，软依赖缺了只是不提示。
+depends:
+  - alsa-lib
+  - libxkbcommon
+  - libxkbcommon-x11
+  - fontconfig
+  - libX11-xcb
+recommends:
+  - pipewire-libs
+  - vulkan-loader
+  - mesa-libgbm
+contents:
+  - src: dist/shizhong-music-player
+    dst: /usr/bin/shizhong-music-player
+    file_info:
+      mode: 0755
+  - src: package/linux/shizhong-music-player.desktop
+    dst: /usr/share/applications/shizhong-music-player.desktop
+    file_info:
+      mode: 0644
+  - src: res/app-icon-256.png
+    dst: /usr/share/icons/hicolor/256x256/apps/shizhong-music-player.png
+    file_info:
+      mode: 0644
+  - src: res/app-icon-512.png
+    dst: /usr/share/icons/hicolor/512x512/apps/shizhong-music-player.png
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/doc/shizhong-music-player/LICENSE
+    file_info:
+      mode: 0644
+scripts:
+  postinstall: package/linux/postinstall.sh
+  postremove: package/linux/postremove.sh

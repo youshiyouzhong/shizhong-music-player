@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=始终音乐
+Name[en]=Shizhong Music
+GenericName=Music Player
+GenericName[en]=Music Player
+Comment=一款原生桌面音乐播放器
+Comment[en]=A native desktop music player
+Exec=shizhong-music-player %U
+Icon=shizhong-music-player
+Terminal=false
+Categories=AudioVideo;Audio;Player;
+Keywords=music;audio;player;mp3;flac;
+Keywords[en]=music;audio;player;mp3;flac;
+StartupNotify=true
+StartupWMClass=shizhong-music-player
+MimeType=audio/mpeg;audio/flac;audio/ogg;audio/x-vorbis+ogg;audio/wav;audio/x-wav;audio/mp4;audio/aac;audio/x-m4a;
