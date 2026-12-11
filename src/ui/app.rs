@@ -159,7 +159,13 @@ impl Render for MainWindow {
                         div()
                             .my(PANEL_GAP)
                             .w_full()
-                            .h_full()
+                            // 这里原来写的是 `h_full()`：容器是 `flex_col_reverse`，
+                            // 100% 高度会连底部的播放条一起算进去，把 60px 的 controls
+                            // 直接顶到视口外（外面还有 `overflow_hidden` 兜着），
+                            // 表现出来就是播放条整个消失、封面点不开播放页。
+                            // 让主内容只吃剩余空间，播放条和标题栏才有位置。
+                            .flex_grow(1.0)
+                            .min_h(px(0.0))
                             .flex()
                             .max_w_full()
                             .max_h_full()

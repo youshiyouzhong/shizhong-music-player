@@ -1033,13 +1033,13 @@
   },
   "LEGACY_THEME_GUIDE_ACTION": {
     "context": "app.rs",
-    "definedIn": "src/ui/app.rs:582",
+    "definedIn": "src/ui/app.rs:588",
     "plural": false,
     "description": null
   },
   "LEGACY_THEME_REMOVAL_WARNING": {
     "context": "app.rs",
-    "definedIn": "src/ui/app.rs:578",
+    "definedIn": "src/ui/app.rs:584",
     "plural": false,
     "description": null
   },

@@ -85,11 +85,14 @@ const MIN_HEIGHT: f32 = 420.0;
 /// 贴着窗口边缘多宽算缩放把手。
 pub const GRAB: f32 = 6.0;
 
+/// 宽度占到屏幕这个比例以上，才认为 `IsZoomed` 反映的是真最大化。
+const MAXIMIZED_WIDTH_RATIO: f32 = 0.8;
+
 pub fn start(kind: ResizeKind, position: Point<Pixels>, window: &mut Window, cx: &mut App) {
     // 最大化的窗口在 Windows 上改尺寸会被当成「最小化」，直接忽略。
     // 全屏也要挡：Windows 后端的 `is_maximized()` 是 `!is_fullscreen() && IsZoomed(hwnd)`，
     // 全屏时它恒为 false，不单独判断的话全屏态下拖边缘照样能改大小。
-    if window.is_maximized() || window.is_fullscreen() {
+    if window.is_fullscreen() || looks_genuinely_maximized(window, cx) {
         return;
     }
 
@@ -119,6 +122,29 @@ fn is_active(cx: &App) -> bool {
     cx.try_global::<ResizeState>()
         .map(|state| state.active.is_some())
         .unwrap_or(false)
+}
+
+/// 窗口是不是真的最大化。
+///
+/// 不能只看 `Window::is_maximized()`：`IsZoomed` 是和 `WS_MAXIMIZE` 样式绑的，和实际尺寸
+/// 可能脱节。从最大化状态直接 `resize` 到迷你尺寸（360×560）时会留下「尺寸很小但
+/// `IsZoomed` 仍为真」的假最大化，那种窗口必须还能拖边缘改大小，不能一挡了之。
+/// 所以再比一下宽度：接近屏幕宽度才算真最大化。
+fn looks_genuinely_maximized(window: &Window, cx: &App) -> bool {
+    let width = window.bounds().size.width.as_f32();
+    let screen_width = window
+        .display(cx)
+        .map(|display| display.visible_bounds().size.width.as_f32())
+        .unwrap_or(width);
+    is_real_maximized(window.is_maximized(), width, screen_width)
+}
+
+/// 判据本体：`IsZoomed` 为真，且窗口宽度确实铺到了屏幕宽度。
+fn is_real_maximized(zoomed: bool, width: f32, screen_width: f32) -> bool {
+    if !zoomed || screen_width <= 0.0 {
+        return false;
+    }
+    width >= screen_width * MAXIMIZED_WIDTH_RATIO
 }
 
 /// 贴在窗口四边 / 四角的缩放区。
@@ -426,7 +452,7 @@ mod tests {
     // 结果就是 `recursion limit reached while expanding #[test]`。
     use gpui::{point, px, size};
 
-    use super::{ResizeKind, edge_at};
+    use super::{ResizeKind, edge_at, is_real_maximized};
 
     #[cfg(windows)]
     use super::resized_rect;
@@ -463,6 +489,21 @@ mod tests {
         // 刚好越过 6px 抓取带
         assert_eq!(probe(7.0, 7.0), None);
         assert_eq!(probe(793.0, 593.0), None);
+    }
+
+    #[test]
+    fn a_zoomed_flag_on_a_small_window_is_not_a_real_maximize() {
+        // 从最大化直接缩到迷你尺寸时 `WS_MAXIMIZE` 会留下来，
+        // 这种「360×560 的假最大化」不能挡缩放，否则窄窗口四条边全抓不住
+        assert!(!is_real_maximized(true, 360.0, 1920.0));
+        assert!(!is_real_maximized(true, 1000.0, 1920.0));
+        // 真最大化：铺满屏幕
+        assert!(is_real_maximized(true, 1920.0, 1920.0));
+        assert!(is_real_maximized(true, 1700.0, 1920.0));
+        // 没 zoomed 时不论多大都不算最大化
+        assert!(!is_real_maximized(false, 1920.0, 1920.0));
+        // 拿不到屏幕宽度时保守放行，别把缩放全挡死
+        assert!(!is_real_maximized(true, 800.0, 0.0));
     }
 
     #[cfg(windows)]

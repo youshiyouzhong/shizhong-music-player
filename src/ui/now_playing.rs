@@ -811,11 +811,18 @@ impl NowPlaying {
         if looks_maximized {
             if window.is_fullscreen() {
                 window.toggle_fullscreen();
+                // 退出全屏是异步的，等下一帧再改尺寸
+                cx.on_next_frame(window, move |_, window, _| window.resize(target));
             } else {
-                window.zoom_window();
+                // 必须先真正解除最大化再缩尺寸。这里原来调的是 `zoom_window()`，
+                // 而它发的是 `ShowWindowAsync(SW_MAXIMIZE)`：对一个已经最大化的窗口
+                // 等于再最大化一次，`WS_MAXIMIZE` / `IsZoomed` 一直留着。接下来
+                // `resize` 只把尺寸改成 360×560，系统眼里它还是「最大化窗口」，
+                // 于是标题栏拖不动、边缘也不给缩放（缩放里 `is_maximized()` 一挡就返回）。
+                // `restore_window` 走同步 `SW_RESTORE` 并刷新一帧，之后可以直接 resize。
+                window_resize::restore_window(window);
+                window.resize(target);
             }
-            // 退出最大化是异步的，等下一帧再改尺寸
-            cx.on_next_frame(window, move |_, window, _| window.resize(target));
         } else {
             window.resize(target);
         }
@@ -1488,6 +1495,28 @@ impl Render for NowPlaying {
                     // 抢同一个命中区，干脆不铺
                     .when(!window.is_fullscreen(), |this| {
                         this.window_control_area(WindowControlArea::Drag)
+                            // 兜底：`WindowControlArea::Drag` 要经过 GPUI 的命中测试，
+                            // 窗口刚还原、尺寸刚变的那几帧里矩形容易对不上，标题栏就拖不动。
+                            // 这里在按下时再走一遍经典 Win32 移动循环，系统正常回 HTCAPTION
+                            // 时这次按下根本到不了元素，不会重复触发。
+                            .on_mouse_down(MouseButton::Left, move |ev, window, _| {
+                                if ev.click_count == 2 {
+                                    return;
+                                }
+                                let grab = px(window_resize::GRAB);
+                                let size = window.bounds().size;
+                                if ev.position.x < grab
+                                    || ev.position.y < grab
+                                    || ev.position.x > size.width - grab
+                                    || ev.position.y > size.height - grab
+                                {
+                                    return;
+                                }
+                                #[cfg(target_os = "windows")]
+                                window_resize::start_window_move(window);
+                                #[cfg(not(target_os = "windows"))]
+                                window.start_window_move();
+                            })
                     }),
             )
             .children(panel)
