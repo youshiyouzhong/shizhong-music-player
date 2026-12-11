@@ -227,9 +227,23 @@ jobs:
         include:
           - os: ubuntu-24.04
             arch: x86_64
+            lto: fat
+            codegen_units: 1
+            jobs: 4
           - os: ubuntu-24.04-arm
             arch: aarch64
+            # ARM runner 只有 4 核 16G，fat LTO 在链接阶段单进程要吃 8~10G，
+            # 会被 runner 当成异常进程回收（日志里是 "received a shutdown signal"）。
+            # 降到 thin + 多 codegen 单元，实测 7 分钟能编完，体积只多一点点。
+            lto: thin
+            codegen_units: 16
+            jobs: 3
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    env:
+      CARGO_BUILD_JOBS: ${{ matrix.jobs }}
+      CARGO_PROFILE_RELEASE_DISTRO_LTO: ${{ matrix.lto }}
+      CARGO_PROFILE_RELEASE_DISTRO_CODEGEN_UNITS: ${{ matrix.codegen_units }}
     steps:
       - uses: actions/checkout@v4
 
@@ -245,6 +259,9 @@ jobs:
         run: rustup update
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          # 就算哪天又被 runner 回收，也把已经编好的部分留在缓存里，下一枪不用重头来
+          cache-on-failure: true
 
       - name: Install bundle tools
         run: |
